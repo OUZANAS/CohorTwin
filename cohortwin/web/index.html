@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CohorTwin · Research workspace</title>
+    <link rel="icon" href="/brand.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <aside>
+      <a href="#overview" class="brand"
+        ><img src="/brand.svg" width="36" height="36" alt="" />CohorTwin</a
+      >
+      <span class="eyebrow">Workspace</span>
+      <nav aria-label="Workspace"></nav>
+      <div class="bottom">
+        <a href="#api" class="navlink" id="api-link">API reference</a>
+        <div class="local">
+          <span class="signal"></span>
+          <div>Local workspace<small>Synthetic data only</small></div>
+        </div>
+      </div>
+    </aside>
+    <div id="main">
+      <header>
+        <div id="crumb"></div>
+        <div class="actions">
+          <span class="protect"></span><button id="export" class="outline">Export report</button>
+        </div>
+      </header>
+      <main id="page" tabindex="-1" aria-live="polite">Loading study…</main>
+    </div>
+    <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  </body>
+</html>
