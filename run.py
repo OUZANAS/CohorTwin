@@ -2,11 +2,37 @@
 
 import argparse
 import csv
+import getpass
+import os
 import sqlite3
 import sys
+import warnings
 from pathlib import Path
 
 from cohortwin.pipeline import build
+
+
+def optional_planner(prompt):
+    from cohortwin.openai_planner import DEFAULT_MODEL, OpenAIPlanner
+
+    key = os.environ.pop("OPENAI_API_KEY", "").strip()
+    if prompt and not key:
+        if not sys.stdin.isatty():
+            sys.exit("Use an interactive terminal for hidden input.")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            try:
+                key = getpass.getpass(
+                    "OpenAI API key (hidden, Enter for offline mode): "
+                ).strip()
+            except (getpass.GetPassWarning, EOFError):
+                sys.exit(
+                    "Hidden input unavailable. Start without --ask-key for offline mode."
+                )
+    if key:
+        print("OpenAI planning enabled. Choose Local rules for offline questions.")
+        return OpenAIPlanner(key, os.getenv("OPENAI_MODEL", DEFAULT_MODEL))
+    return None
 
 
 def progress(name, stats):
@@ -37,6 +63,11 @@ def main():
         "--open", action="store_true", help="open the local workspace in a browser"
     )
     parser.add_argument("--build-only", action="store_true")
+    parser.add_argument(
+        "--ask-key",
+        action="store_true",
+        help="prompt privately for an optional OpenAI key",
+    )
     args = parser.parse_args()
     if args.data:
         report = build(args.data, args.home, progress)
@@ -49,7 +80,12 @@ def main():
     if not args.build_only:
         from cohortwin.server import serve
 
-        serve(args.home / "research.sqlite", args.port, args.open)
+        serve(
+            args.home / "research.sqlite",
+            args.port,
+            args.open,
+            optional_planner(args.ask_key),
+        )
 
 
 if __name__ == "__main__":

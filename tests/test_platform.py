@@ -322,6 +322,15 @@ class Platform(unittest.TestCase):
                 return result.status, json.loads(result.read())
 
         self.assertEqual(send(json.dumps(STUDY)), (200, {"count": 10}))
+
+        preview = json.dumps({"question": "Study", "use_ai": False})
+        status, rules = send(preview, "/api/plan")
+        self.assertEqual(status, 200)
+        self.assertEqual(rules["query"], STUDY)
+        self.assertNotIn("count", rules)
+        self.assertEqual(send(preview, "/api/plan", Origin="https://example.org")[0], 403)
+        self.assertEqual(send(preview.replace("false", "true"), "/api/plan")[0], 400)
+        self.assertEqual(send('{"question":"Study","use_ai":true,"use_ai":false}', "/api/plan")[0], 400)
         self.assertEqual(send('{"diagnosis":"999"}'), (403, {"withheld": True}))
         self.assertEqual(
             send('{"patient":"sensitive"}'), (400, {"error": "invalid_query"})

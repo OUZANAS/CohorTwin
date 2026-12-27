@@ -8,7 +8,7 @@ CohorTwin runs locally with Python and SQLite. It checks the people behind the a
 
 ## Run in one command
 
-Use **Python 3.11 or newer** with its standard SQLite module. There are no packages to install, credentials, network calls or build tools at runtime. Download and unzip the four synthetic CSVs from the **Download the data** link in the official problem statement. Keep them outside this repository.
+Use **Python 3.11 or newer** with its standard SQLite module. The entire study, dashboard, example questions and tests work offline without credentials or extra packages. OpenAI is optional. Download and unzip the four synthetic CSVs from the **Download the data** link in the official problem statement. Keep them outside this repository.
 
 From the project directory, replace the path with the folder that directly contains `patients.csv`, `conditions.csv`, `medications.csv` and `observations.csv`.
 
@@ -27,6 +27,29 @@ On Windows, `py -3.11` can replace `python`. Follow the progress in the terminal
 | Run the offline test suite without any download | `python -m unittest discover -s tests -v` |
 
 Reuse the same `--home` for subsequent commands and the optional audit. The default is `.cohortwin` in the current directory. Keep that directory private. It holds the database, internal removal ledger and randomly generated linkage key. A new key creates a different pseudonym space. A failed build leaves the last successful database intact. Stop the server before rebuilding.
+
+## Ask a follow-up in under a minute
+
+Open **Ask CohorTwin**. The final round asks us to answer a new research question live. That inspired a way for a judge to change the question, see what changed in the cohort and replay the calculation independently.
+
+1. Keep the prefilled **Two test days** question. Choose **Review plan**. Check that the highlighted rules require two separate qualifying days after first prescription, with day 1,825 included.
+2. Choose **Run locally**. The challenge extract returns **18 of 66**. **Inspect request** shows both the masked wording and the exact local query. **Save query and result** downloads the approved criteria, interpreter mode and released count. Replay the `query` object using `POST /api/count`.
+3. Try **Raise the cutoff** for a strict HbA1c above 6% (**36 patients**). Try **Include the boundary** for HbA1c at least 5.7%. The nested comparison is protected. No number, difference or result download is provided for that request.
+4. To start fresh, omit “Study”. Try “How many patients were prescribed lisinopril?” or “How many patients have type 2 diabetes?” **Edit rules** transfers a plan to the full builder without running it.
+
+![Ask CohorTwin showing a revised follow-up window and two qualifying test days](docs/ask.png)
+
+### Optional OpenAI interpretation
+
+Run `python run.py --serve --ask-key --open` after building. Use the same `--home` if customized. Enter a key only in the hidden terminal prompt, or press Enter for offline mode. A server process with `OPENAI_API_KEY` already set uses it automatically. Keep credentials out of files, command arguments and screen shares. No API call happens at startup. Uncheck **Use OpenAI** to stay offline. The optional mode can incur API charges.
+
+Try **Rephrase with OpenAI** to see how a longer sentence can map to the same two rules. OpenAI labels the roles of placeholders in a controlled English question. SQL, counts and the descriptions of cohort rules are produced locally. The model has no tools or database connection.
+
+- `POST /api/plan` accepts `{"question":"Study above 6%","use_ai":false}`. The response contains a preview or a request to rephrase. Planning never queries the database. Unknown vocabulary is rejected before any external request.
+- Only approved words, comparison symbols and placeholders form the model input. “HbA1c above 6% after metformin” becomes `LAB above N1 percent after MED`. Diagnoses, medication names, lab names and numeric values are bound locally. The adapter sends that wording with fixed instructions and a strict schema to the [OpenAI Responses API](https://developers.openai.com/api/docs/guides/structured-outputs). It requests `store: false`. [Provider retention policies](https://developers.openai.com/api/docs/guides/your-data) still apply. Use only synthetic questions.
+- Every numeric slot must be used exactly once. Local checks reject unsupported operators, ungrounded values, conflicts with nearby wording and disagreements with an available offline interpretation. Human review still matters. A structurally valid interpretation can misunderstand a question. Only **Run locally** submits the reviewed filters through the ordinary privacy guard.
+- The interpreter supports the original study, type 2 diabetes, one recognized generic drug, minimum age at first start, HbA1c comparisons and follow-up in days. Use the builder for other codes. Counts are descriptive and cannot answer questions about causes, treatment recommendations or individual people.
+- The default model is [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna). Set `OPENAI_MODEL` in the server environment for another compatible model. The adapter permits one active request and 30 attempts per process, with a 12-second socket timeout and no automatic retries. An unavailable provider gives **Local fallback** for supported questions. Clarification or conflicting interpretations stop before execution.
 
 ## Reproduce the study
 
@@ -124,12 +147,15 @@ CohorTwin is a **local synthetic-data demonstration**. The server binds to loopb
 | Cohort proof and chart | [research.py](cohortwin/research.py) |
 | Nested differences and concurrent releases | [privacy.py](cohortwin/privacy.py) |
 | Validated query builder and HTTP surface | [query.py](cohortwin/query.py), [server.py](cohortwin/server.py) |
+| Question masking, limited AI roles and local validation | [assistant.py](cohortwin/assistant.py), [OpenAI adapter](cohortwin/openai_planner.py), [offline tests](tests/test_assistant.py) |
 | Fault injection and regression coverage | [challenges.py](cohortwin/challenges.py), [tests](tests/test_platform.py) |
 | Independent original-file audit | [audit_source.py](audit_source.py) |
 
 The test suite generates temporary variations of the supplied schema and terminology. The ten live checks cover incompatible units, impossible dates, missing patient links, exact duplicates, non-finite numbers, blank values, impossible percentages, a single-person cohort, an identity lookup and a small nested difference. Additional tests cover inclusive time windows, same-day repeats, concurrent requests, shift stability, matching totals with different members, rollback and HTTP behavior.
 
 ## Attribution and AI log
+
+Codex also implemented the optional question interpreter. We restricted model output to a role assignment and kept count computation local. A simulated response that changed “above” to “at least” would include an unintended boundary. The local validator now checks explicit comparisons and blocks conflicts. The automated tests substitute a simulated HTTPS response for the provider, including timeouts, refusal and malformed output. The recorded demo uses local rules.
 
 Source data supplied through the Dumroo hackathon, derived from the [MITRE Coherent Data Set](https://registry.opendata.aws/synthea-coherent-data/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The terminology tables and aggregate results reflect normalization, pseudonymization and analysis of that extract. Source rows, private databases and credentials are excluded.
 

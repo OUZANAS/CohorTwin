@@ -2,6 +2,7 @@
 const $ = (selector) => document.querySelector(selector);
 const svg = {
   overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  ask: "M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8ZM19 2v6m-3-3h6M19 16v5m-2.5-2.5h5",
   builder: "M3 6h4m4 0h10M3 18h10m4 0h4M3 12h12m4 0h2 M7 4h4v4H7zM13 16h4v4h-4zM15 10h4v4h-4z",
   quality: "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0",
   safety: "M9 3h6M10 3v6L3.8 19a1.5 1.5 0 0 0 1.3 2h13.8a1.5 1.5 0 0 0 1.3-2L14 9V3M7 14h10",
@@ -25,6 +26,7 @@ const icon = (name) =>
 const fmt = (n) => (n == null ? "Withheld" : n.toLocaleString("en-US"));
 const names = {
   overview: "Overview",
+  ask: "Ask CohorTwin",
   builder: "Cohort builder",
   quality: "Data quality",
   safety: "Safety lab",
@@ -54,24 +56,26 @@ let report,
   catalog,
   observer,
   probes = null,
+  pendingQuery = null,
   queryRun = 0;
 $("nav").innerHTML = Object.keys(names)
-  .slice(0, 4)
-  .map((id) => `<a class="navlink" id="${id}-link" href="#${id}">${icon(id)}${names[id]}</a>`)
+  .filter((id) => id !== "api")
+  .map((id) => `<a class="navlink" id="${id}-link" href="#${id}">${icon(id)}${id === "ask" ? '<span>Ask<span class="long-name"> CohorTwin</span></span>' : names[id]}</a>`)
   .join("");
 $("#api-link").insertAdjacentHTML("afterbegin", icon("api"));
 $(".protect").innerHTML = icon("shield") + "Privacy guard on";
 $("#export").insertAdjacentHTML("afterbegin", icon("export"));
-$("#export").onclick = () => {
-  const blob = new Blob([JSON.stringify({ ...report, safety: probes }, null, 2)], {
+$("#export").onclick = () => downloadJSON("cohortwin-report.json", { ...report, safety: probes });
+function downloadJSON(filename, content) {
+  const blob = new Blob([JSON.stringify(content, null, 2)], {
     type: "application/json",
   });
   const anchor = document.createElement("a");
   anchor.href = URL.createObjectURL(blob);
-  anchor.download = "cohortwin-report.json";
+  anchor.download = filename;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
-};
+}
 async function request(route, payload) {
   const response = await fetch(
     "/api/" + route,
@@ -155,7 +159,8 @@ function overview() {
  <section class="card hero"><canvas aria-hidden="true"></canvas><h2>${icon("patients")} Matching cohort</h2>
  <div class="number">${fmt(r.count)}${r.count ? "<span>patients</span>" : ""}</div>
  <p>Patients with type 2 diabetes who started metformin at age 18 or older and had an HbA1c above 5.7% on a later day.</p>
- <a class="button" href="#builder">Explore cohort ${icon("right")}</a></section>
+ <div class="hero-links"><a class="button" href="#builder">Explore cohort ${icon("right")}</a>
+ <a class="ask-link" href="#ask">${icon("ask")} Ask CohorTwin</a></div></section>
  <section class="card"><div class="row"><h2>Cohort breakdown</h2><button class="textlink" id="method">${icon("book")} Method</button></div>
  <div class="stages">${stages.map((title, i) => `<div class="stage"><span class="step">${i + 1}</span>${title}${r.stages[i] === null ? '<button class="guard-info" title="Why is this count protected?">' + icon('shield') + ' Protected</button>' : '<b>' + fmt(r.stages[i]) + '</b>'}</div>`).join("")}</div></section>
  <section class="card"><h2>Peak HbA1c after metformin</h2>
@@ -281,8 +286,26 @@ function builder() {
     queryRun++;
     builder();
   };
-  readForm();
-  show(report.research.count ? { count: report.research.count } : { withheld: true });
+  if (pendingQuery) {
+    const q = pendingQuery;
+    pendingQuery = null;
+    field("useDx").checked = Boolean(q.diagnosis);
+    field("useDrug").checked = Boolean(q.drug);
+    field("useLab").checked = Boolean(q.lab);
+    field("after").checked = Boolean(q.after_drug);
+    field("dx").value = q.diagnosis ?? "";
+    field("drug").value = q.drug ?? "";
+    field("age").value = q.min_age ?? "";
+    field("lab").value = q.lab?.code ?? "";
+    field("op").value = q.lab?.op ?? "gt";
+    field("value").value = q.lab?.value ?? "";
+    field("windowDays").value = q.within_days ?? "";
+    field("labDays").value = q.min_lab_days ?? "";
+    form.oninput();
+  } else {
+    readForm();
+    show(report.research.count ? { count: report.research.count } : { withheld: true });
+  }
 }
 
 const labels = {
@@ -401,7 +424,8 @@ function api() {
  <li><b>after_drug</b> · If true, count only tests on later days than the first matching start.</li>
  <li><b>within_days</b> · Optional last follow-up day, inclusive. Requires after_drug to be true.</li>
  <li><b>min_lab_days</b> · Minimum distinct qualifying test dates, default 1. Both day fields accept integers from 1 to 36,500.</li></ul></section>
- <section class="card"><h2>Other routes</h2><p>GET /api/report · Aggregate study and row ledger</p><p>GET /api/catalog · Ingredient and unit dictionary</p><p>POST /api/probe · Send {} to run isolated tests</p></section></div></div>`;
+ <section class="card"><h2>Other routes</h2><p>GET /api/report · Aggregate study and row ledger</p><p>GET /api/catalog · Ingredient and unit dictionary, OpenAI availability</p><p>POST /api/probe · Send {} to run isolated tests</p>
+ <p>POST /api/plan · Preview rules without accessing the database. Only set use_ai to true to request optional OpenAI processing.</p><pre>{"question":"Study above 6%","use_ai":false}</pre></section></div></div>`;
 }
 function render() {
   queryRun++;
@@ -415,7 +439,7 @@ function render() {
   });
   $("#crumb").innerHTML = icon("quality") + " Research workspace <i>/</i> <b>" + names[id] + "</b>";
   document.title = names[id] + " · CohorTwin";
-  ({ overview, builder, quality, safety, api })[id]();
+  ({ overview, ask, builder, quality, safety, api })[id]();
   page.insertAdjacentHTML(
     "beforeend",
     "<footer>Coherent Data Set · MITRE · CC BY 4.0 · Synthetic records</footer>",

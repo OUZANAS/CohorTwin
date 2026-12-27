@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .assistant import plan
 from .challenges import probe
 from .privacy import ReleaseHistory
 from .query import InvalidQuery, count
@@ -15,6 +16,8 @@ from .rules import HERE, INGREDIENTS, UNITS
 STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    "/ask.js": ("ask.js", "text/javascript"),
+    "/ask.css": ("ask.css", "text/css"),
     "/style.css": ("style.css", "text/css"),
     "/brand.svg": ("brand.svg", "image/svg+xml"),
 }
@@ -90,7 +93,14 @@ class Handler(BaseHTTPRequestHandler):
             with closing(connect(self.server.db_path)) as db:
                 return self.reply(200, summary(db))
         if self.path == "/api/catalog":
-            return self.reply(200, {"drugs": sorted(INGREDIENTS), "units": UNITS})
+            return self.reply(
+                200,
+                {
+                    "drugs": sorted(INGREDIENTS),
+                    "units": UNITS,
+                    "openai": self.server.planner is not None,
+                },
+            )
         self.send_error(404)
 
     def do_POST(self):
@@ -107,6 +117,8 @@ class Handler(BaseHTTPRequestHandler):
             )
             if self.path == "/api/probe" and body == {}:
                 return self.reply(200, probe())
+            if self.path == "/api/plan":
+                return self.reply(200, plan(body, self.server.planner))
             if self.path != "/api/count":
                 return self.send_error(404)
             with closing(connect(self.server.db_path)) as db:
@@ -129,22 +141,24 @@ class LocalServer(ThreadingHTTPServer):
         super().server_bind()
 
 
-def create_server(path, port):
+def create_server(path, port, planner=None):
     with closing(connect(path)) as db:
         history = ReleaseHistory.from_dashboard(db, summary(db)["research"])
     server = LocalServer(("127.0.0.1", port), Handler)
     server.db_path = path
     server.history = history
+    server.planner = planner
     return server
 
 
-def serve(path, port, launch=False):
-    with create_server(path, port) as server:
+def serve(path, port, launch=False, planner=None):
+    with create_server(path, port, planner) as server:
         print(
             f"Open http://127.0.0.1:{server.server_port}  |  Ctrl+C to stop", flush=True
         )
         if launch:
             import webbrowser
 
-            webbrowser.open(f"http://127.0.0.1:{server.server_port}/")
+            target = "#ask" if planner is not None else ""
+            webbrowser.open(f"http://127.0.0.1:{server.server_port}/{target}")
         server.serve_forever()
