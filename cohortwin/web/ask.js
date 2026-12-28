@@ -94,6 +94,27 @@ function localAnswer(result, q) {
   }
 }
 
+// The server compares the two groups. Nothing is drawn unless it releases both totals.
+async function showComparison(q, id) {
+  if (q.diagnosis !== preset.diagnosis || q.drug !== preset.drug || !q.after_drug || !q.lab) return;
+  let result;
+  try {
+    result = await request("study-compare", q);
+  } catch {
+    return; // The count above still stands without the drawing.
+  }
+  if (id !== queryRun || !result.subset) return;
+  const total = result.reference.count, kept = result.current.count;
+  const { excluded } = result.subset, check = result.cross_check;
+  if (!excluded || total > 200) return;
+  const dots = Array.from({ length: total }, (_, i) => `<i${i < kept ? ' class="on"' : ""}></i>`).join("");
+  $("#answer .proportion")?.remove();
+  $("#answer").insertAdjacentHTML("beforeend", `
+    <div class="dots" role="img" aria-label="${kept} of ${total} patients still qualify">${dots}</div>
+    <div class="dot-key"><span><i class="on"></i>${kept} still qualify</span><span><i></i>${excluded} no longer qualify</span></div>
+    ${check ? `<p class="second-check">${icon("check")} Checked a second way. Grouping patients by their highest HbA1c gives ${check.parts.map((part) => part.count).join(" + ")} = ${kept}.</p>` : ""}`);
+}
+
 function ask() {
   const ai = catalog.openai;
   const runLabel = catalog.hosted ? "Show count" : "Run locally";
@@ -116,7 +137,7 @@ function ask() {
         ${catalog.models?.length ? '<button class="textlink" id="list-models" type="button">Check access</button>' : ""}</div>
       <small id="model-status" role="status"></small>
     </form>
-    <section class="card examples"><h2>Try a question</h2><p>Pick one to edit before review.</p>
+    <section class="card examples"><h2>Try a question</h2><p>Pick one to see which rules change.</p>
     <div class="samples">${examples.map(([title, text], i) => `<button type="button" id="example-${i}" class="sample" data-index="${i}"><span><b>${title}</b><small>${text}</small></span>${icon("right")}</button>`).join("")}</div></section>
     </div>
     <section class="card review" id="review" tabindex="-1">
@@ -233,9 +254,7 @@ function ask() {
     button.onclick = () => {
       status.textContent = "";
       input.value = examples[Number(button.dataset.index)][1];
-      reset();
-      if (mobile()) window.scrollTo(0, 0);
-      else input.focus();
+      $("#ask-form").requestSubmit();
     };
   });
   $("#privacy-info").onclick = () => catalog.hosted ? modal("How the hosted study works",
@@ -304,6 +323,8 @@ function ask() {
           const result = await request("count", q);
           if (id !== queryRun) return;
           localAnswer(result, q);
+          if (result.count) await showComparison(q, id);
+          if (id !== queryRun) return;
           $("#ask-again").hidden = false;
           $("#review").dataset.state = "result";
           title.textContent = result.unpublished ? "Query unavailable" : result.withheld ? "Privacy review" : "Cohort result";

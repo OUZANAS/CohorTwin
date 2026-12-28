@@ -59,9 +59,17 @@ let report,
   pendingQuery = null,
   queryRun = 0;
 const compactNav = { overview: "Study", ask: "Ask", builder: "Build", quality: "Quality", safety: "Safety" };
-$("nav").innerHTML = Object.keys(names)
-  .filter((id) => id !== "api")
-  .map((id) => `<a class="navlink" id="${id}-link" href="#${id}" aria-label="${names[id]}">${icon(id)}<span class="wide-nav">${names[id]}</span><span class="short-nav">${compactNav[id]}</span></a>`)
+// The order of these pages is also the order of the walkthrough at the foot of each page.
+const tour = [
+  ["overview", "See the answer"],
+  ["ask", "Change a rule and compare"],
+  ["builder", "Build your own query"],
+  ["quality", "See what happened to every row"],
+  ["safety", "Try to break it"],
+];
+const navGroups = { overview: "Study", quality: "Proof" };
+$("nav").innerHTML = tour
+  .map(([id]) => `${navGroups[id] ? `<span class="eyebrow">${navGroups[id]}</span>` : ""}<a class="navlink" id="${id}-link" href="#${id}" aria-label="${names[id]}">${icon(id)}<span class="wide-nav">${names[id]}</span><span class="short-nav">${compactNav[id]}</span></a>`)
   .join("");
 $("#api-link").insertAdjacentHTML("afterbegin", icon("api"));
 $(".protect").innerHTML = icon("shield") + "Privacy guard on";
@@ -141,6 +149,20 @@ function helix() {
   });
   observer.observe(el);
 }
+function walkthrough(id) {
+  const at = tour.findIndex(([key]) => key === id);
+  if (at < 0) return "";
+  const back = tour[at - 1], next = tour[at + 1] ?? tour[0];
+  return `<nav class="tour" aria-label="Walkthrough">
+    <span class="tour-step">Step ${at + 1} of ${tour.length}</span>
+    ${back ? `<a class="textlink" href="#${back[0]}">Back</a>` : ""}
+    <a class="button" href="#${next[0]}">${tour[at + 1] ? "Next: " + next[1] : "Back to the answer"} ${icon("right")}</a></nav>`;
+}
+const shortcuts = [
+  ["ask", "Change a rule", "See who still qualifies"],
+  ["quality", "Follow every row", "Kept, fixed or removed, and why"],
+  ["safety", "Try to break it", "Run twelve bad-input tests"],
+];
 function overview() {
   const { research: r, files } = report;
   const bins = r.bands
@@ -169,6 +191,7 @@ function overview() {
  <a class="ask-link" href="#ask">${icon("ask")} Ask CohorTwin</a></div></section>
  <section class="card"><div class="row"><h2>Cohort breakdown</h2><button class="textlink" id="method">${icon("book")} Method</button></div>
  <div class="stages">${stages.map((title, i) => `<div class="stage"><span class="step">${i + 1}</span>${title}${r.stages[i] === null ? '<button class="guard-info" title="Why is this count protected?">' + icon('shield') + ' Protected</button>' : '<b>' + fmt(r.stages[i]) + '</b>'}</div>`).join("")}</div></section>
+ <div class="shortcuts">${shortcuts.map(([id, title, text]) => `<a class="card" href="#${id}"><span class="icon">${icon(id)}</span><span><b>${title}</b><small>${text}</small></span>${icon("right")}</a>`).join("")}</div>
  <section class="card"><h2>Peak HbA1c after metformin</h2>
  <p>Highest result per patient on a later calendar day</p>
  ${
@@ -264,7 +287,17 @@ function builder() {
     form.prepend(picker);
     const choices = $("#reviewed");
     choices.add(new Option("Choose a query…", ""));
-    catalog.menu.forEach((item, i) => choices.add(new Option(item.title, String(i))));
+    const groups = {};
+    catalog.menu.forEach((item, i) => {
+      const [prefix, rest] = item.title.split(" · ");
+      const label = { Study: "Study with another HbA1c rule", "Lab only": "HbA1c only", "Drug only": "One medication" }[prefix] ?? "Study questions";
+      if (!groups[label]) {
+        groups[label] = document.createElement("optgroup");
+        groups[label].label = label;
+        choices.append(groups[label]);
+      }
+      groups[label].append(new Option(rest ?? item.title, String(i)));
+    });
     choices.oninput = (event) => event.stopPropagation();
     choices.onchange = () => {
       if (!choices.value) return;
@@ -482,7 +515,7 @@ function safety() {
     $("#page .stack > section:last-child p").textContent =
       "Subtracting two nested groups can reveal a small cohort. We checked the entire published menu against the visible dashboard and prior releases before deployment. The same restrictions apply to every account, even across server restarts. Complex combinations can still create inference risks.";
   }
-  if (probes) runProbes();
+  runProbes();
 }
 function api() {
   page.innerHTML =
@@ -532,7 +565,7 @@ function render() {
   ({ overview, ask, builder, quality, safety, api })[id]();
   page.insertAdjacentHTML(
     "beforeend",
-    "<footer>Coherent Data Set · MITRE · CC BY 4.0 · Synthetic records</footer>",
+    walkthrough(id) + "<footer>Coherent Data Set · MITRE · CC BY 4.0 · Synthetic records</footer>",
   );
   window.scrollTo(0, 0);
 }
