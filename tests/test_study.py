@@ -234,3 +234,38 @@ class HostedStudyTests(unittest.TestCase):
             self.assertEqual(planner.call_count, self.app.ReviewerPlanner.LIMIT)
             self.assertEqual(len(self.slots), self.app.ReviewerPlanner.LIMIT)
             planner.return_value.interpret.assert_called_with("study above N1 percent")
+
+    def test_guest_ai_is_masked_cached_and_capped(self):
+        class Store:
+            exists = staticmethod(lambda path: path in self.slots)
+            create = staticmethod(lambda path, data: self.slots.add(path))
+
+        guest = self.app.GuestPlanner
+        guest.answers.clear()
+        guest.visits.clear()
+        req = {"question": "Study with HbA1c above 6%", "use_ai": True}
+        with patch.dict(os.environ, {"CT_GUEST": "on", "CT_STUDY_OPENAI_KEY": "k" * 20 + "\n"}), \
+                patch.object(self.app, "PrivateStore", Store), \
+                patch.object(self.app, "OpenAIPlanner") as planner:
+            planner.return_value.interpret.return_value = assignment(threshold="N1", op="gt")
+            for _ in range(3):
+                status, answer = self.post("plan", req)
+                self.assertEqual((status, answer["mode"]), (200, "openai"))
+                self.assertEqual(answer["query"]["lab"]["value"], 6)
+            # The key is trimmed, the values are masked and repeats are free.
+            planner.assert_called_once_with("k" * 20, self.app.DEFAULT_MODEL)
+            self.assertNotIn("6", planner.return_value.interpret.call_args.args[0])
+            self.assertEqual(len(self.slots), 1)
+
+            guest.answers.clear()
+            with patch.object(guest, "PER_VISITOR", 1):
+                self.assertEqual(self.post("plan", req)[1]["reason"], "budget")
+            guest.visits.clear()
+            with patch.object(guest, "LIMIT", 1):
+                self.assertEqual(self.post("plan", req)[1]["reason"], "budget")
+
+    def test_guest_without_a_key_has_no_ai(self):
+        with patch.dict(os.environ, {"CT_GUEST": "on", "CT_STUDY_OPENAI_KEY": ""}):
+            req = {"question": "Study with HbA1c above 6%", "use_ai": True}
+            self.assertEqual(self.post("plan", req)[0], 400)
+            self.assertEqual(self.post("plan", dict(req, use_ai=False))[1]["mode"], "local")

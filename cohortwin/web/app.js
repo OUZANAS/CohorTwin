@@ -545,7 +545,7 @@ function api() {
       <p>GET /api/catalog · Includes available queries in menu.</p>
       <p>GET /api/report · Aggregate study and row ledger.</p>
       <p>POST /api/probe · Send {} to run isolated tests.</p>
-      <p>POST /api/plan · Preview criteria using the rule-based interpreter.</p>
+      <p>POST /api/plan · Preview criteria. Set use_ai to true when the catalog lists a model.</p>
       <pre>{"question":"Study above 6%","use_ai":false}</pre>`;
   }
 }

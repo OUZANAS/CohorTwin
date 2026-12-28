@@ -23,7 +23,7 @@ const modelHints = {
   "gpt-6.3-astra": "Higher cost. Best for complex questions.",
 };
 const providerIssues = {
-  budget: "The 30-request session limit was reached.",
+  budget: "The AI request limit was reached.",
   busy: "Another OpenAI request is in progress.",
   auth: "OpenAI did not accept the server key.",
   access: "This project cannot access the selected model.",
@@ -134,7 +134,7 @@ function ask() {
         <button id="preview">Review plan ${icon("right")}</button>
       </div>
       <div class="mode-info"><small id="mode-note"></small>
-        ${catalog.models?.length ? '<button class="textlink" id="list-models" type="button">Check access</button>' : ""}</div>
+        ${catalog.models?.length && !catalog.hosted ? '<button class="textlink" id="list-models" type="button">Check access</button>' : ""}</div>
       <small id="model-status" role="status"></small>
     </form>
     <section class="card examples"><h2>Try a question</h2><p>Pick one to see which rules change.</p>
@@ -171,7 +171,7 @@ function ask() {
     }
     if (suggested.childElementCount) selector.append(suggested);
     if (other.childElementCount) selector.append(other);
-    selector.add(new Option("Local rules · offline", ""));
+    selector.add(new Option(catalog.hosted ? "Built-in rules · no AI" : "Local rules · offline", ""));
     if (selectedModel === "" || models.includes(selectedModel)) selector.value = selectedModel;
     selectedModel = selector.value;
     if (projectModels && access) access.hidden = true;
@@ -200,7 +200,9 @@ function ask() {
     source.innerHTML = tag(fmt(report.research.count) + (report.research.count ? " patients" : ""));
     hint.textContent = "Review a question to see which rules change.";
     displayRules(preset);
-    $("#mode-note").textContent = useAI()
+    $("#mode-note").textContent = useAI() && catalog.hosted
+      ? "OpenAI sees only masked wording, never patient data or counts. Built-in rules take over if it is unavailable."
+      : useAI()
       ? (modelHints[selector.value] ?? "Requires structured output support.") + " OpenAI receives masked wording. API charges may apply."
       : catalog.hosted ? "Only use synthetic questions. This site checks your wording against study rules without sending it to OpenAI." : "Offline. Your question and data stay on this computer.";
     if (access) access.hidden = !useAI() || Boolean(projectModels);
@@ -258,7 +260,7 @@ function ask() {
     };
   });
   $("#privacy-info").onclick = () => catalog.hosted ? modal("How the hosted study works",
-    "<p>Use synthetic research questions only. Your question goes to the CohorTwin service for rule-based interpretation. No OpenAI request is made here.</p><p>Only approved aggregate answers are available. The hosted service has no source records or patient database. Use the local version for other queries.</p>") : modal("What leaves this computer?",
+    `<p>Use synthetic research questions only. Your question goes to the CohorTwin service for interpretation. ${ai ? "With an OpenAI model selected, only approved words and placeholders are sent. For example, “HbA1c above 6%” becomes “LAB above N1 percent”. OpenAI never receives patient records or counts, and it cannot run a query." : "No OpenAI request is made here."}</p><p>Only approved aggregate answers are available. The hosted service has no source records or patient database. Use the local version for other queries.</p>`) : modal("What leaves this computer?",
     `<p>Use only synthetic research questions. Leave out names, identifiers and secrets.</p>
     <p>Local rules work offline. With OpenAI enabled, Review plan sends approved words and placeholders such as DX, MED, LAB and N1 with fixed instructions. For example, “HbA1c above 6%” becomes “LAB above N1 percent”.</p>
     <p>The model assigns roles to placeholders. CohorTwin restores values locally. Patient records, study counts and query results stay here. Inspect request shows the masked wording.</p>
@@ -334,7 +336,7 @@ function ask() {
             save.hidden = false;
             save.onclick = () => downloadJSON("cohortwin-query.json", {
               dataset: "Coherent Data Set · synthetic",
-              interpretation: catalog.hosted ? "published rules" : plan.mode,
+              interpretation: catalog.hosted && plan.mode === "local" ? "published rules" : plan.mode,
               ...(plan.model ? { model: plan.model } : {}),
               endpoint: "POST /api/count",
               query: q,

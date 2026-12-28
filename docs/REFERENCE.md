@@ -192,6 +192,10 @@ CohorTwin is a **local synthetic-data demonstration**. The server binds to loopb
 
 The test suite generates temporary variations of the supplied schema and terminology. The twelve live checks cover incompatible units, impossible dates, future dates, records older than the patient, missing patient links, exact duplicates, non-finite numbers, blank values, implausible HbA1c values, a single-person cohort, an identity lookup and a small nested difference. Additional tests cover inclusive time windows, same-day repeats, concurrent requests, shift stability, matching totals with different members, rollback and HTTP behavior.
 
+## Hosted AI
+
+The hosted site can also use OpenAI to interpret questions. The key stays on the server. The model receives masked wording and returns only number roles. It has no database, tools or counts. Local checks validate its answer, and built-in rules take over if it fails. See [hosted operations](../HOSTING.md) for setup and limits.
+
 ## Attribution and AI log
 
 Codex added the study follow-up API, comparison receipts and the replay script. The design keeps the active rules with the caller and revalidates them on each request. Tests simulate a model that changes an operator, misreads a number of tests as a cutoff, or invents a count. All three drafts must be refused. The new planner's provider tests use simulated responses. The replay script checks the local database without an external provider.

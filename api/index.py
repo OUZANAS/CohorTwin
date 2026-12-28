@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from functools import lru_cache
 from http import HTTPStatus
 from urllib.parse import parse_qs
@@ -47,11 +48,15 @@ class ReviewerPlanner:
 
     def __init__(self, auth, token):
         user = token.split(".")[0]
-        self.storage = auth.storage
-        self.prefix = "ai-slots/" + digest(auth.invites[user]) + "/"
-        self.models = (os.environ.get("CT_STUDY_MODEL", DEFAULT_MODEL),)
+        self.configure(auth.storage, digest(auth.invites[user]))
 
-    def interpret(self, sketch):
+    def configure(self, storage, owner):
+        self.storage = storage
+        self.prefix = "ai-slots/" + owner + "/"
+        self.models = (os.environ.get("CT_STUDY_MODEL", DEFAULT_MODEL).strip(),)
+
+    def interpret(self, sketch, model=None):
+        # plan() has already checked any requested model against self.models.
         # Find a free slot in a bounded, append-only set. The create is atomic
         # across workers. Collisions and store failures fall back to local rules.
         def path(i):
@@ -71,8 +76,46 @@ class ReviewerPlanner:
             raise PlannerUnavailable("busy") from None
         if low == self.LIMIT:
             raise PlannerUnavailable("budget")
-        planner = OpenAIPlanner(os.environ["CT_STUDY_OPENAI_KEY"], self.models[0])
+        try:
+            planner = OpenAIPlanner(ai_key(), self.models[0])
+        except ValueError:
+            raise PlannerUnavailable("auth") from None
         return planner.interpret(sketch)
+
+
+class GuestPlanner(ReviewerPlanner):
+    """One daily allowance shared by all visitors, plus a short per-visitor limit."""
+
+    LIMIT = 100
+    PER_VISITOR = 10
+    WINDOW = 600
+    answers = {}
+    visits = {}
+
+    def __init__(self, visitor):
+        self.visitor = digest(visitor)
+        self.configure(PrivateStore(), time.strftime("guest-%Y%m%d", time.gmtime()))
+
+    def interpret(self, sketch, model=None):
+        # The masked wording holds no values, so an identical sketch has the same roles.
+        known = (self.models[0], sketch)
+        if known in self.answers:
+            return dict(self.answers[known])
+        now = time.time()
+        recent = [t for t in self.visits.get(self.visitor, []) if t > now - self.WINDOW]
+        if len(recent) >= self.PER_VISITOR:
+            raise PlannerUnavailable("budget")
+        if len(self.visits) > 1000:
+            self.visits.clear()
+        self.visits[self.visitor] = recent + [now]
+        roles = super().interpret(sketch)
+        if len(self.answers) < 500:
+            self.answers[known] = dict(roles)
+        return roles
+
+
+def ai_key():
+    return os.environ.get("CT_STUDY_OPENAI_KEY", "").strip()
 
 
 def dispatch(env, route):
@@ -97,7 +140,9 @@ def dispatch(env, route):
         except (ValueError, OverflowError, RecursionError):
             return 400, {"error": "invalid_json"}, []
     if guest(env, route):
-        return serve(method, route, body if method == "POST" else None, None)
+        visitor = env.get("HTTP_X_REAL_IP", "unknown")
+        provider = GuestPlanner(visitor) if ai_key() else None
+        return serve(method, route, body if method == "POST" else None, None, provider)
     auth = accounts()
     if method == "POST" and route in {"login", "redeem"}:
         token = auth.authenticate(body, route == "redeem")
@@ -112,8 +157,7 @@ def dispatch(env, route):
         if route == "workspace":
             return 302, {}, [("Location", "/")]
         return 401, {"error": "sign_in"}, []
-    # Only signed-in reviewers can spend the operator's optional AI budget.
-    provider = ReviewerPlanner(auth, token) if os.environ.get("CT_STUDY_OPENAI_KEY") else None
+    provider = ReviewerPlanner(auth, token) if ai_key() else None
     profile = auth.profile(token) if route == "catalog" else None
     return serve(method, route, body if method == "POST" else None, profile, provider)
 
@@ -134,8 +178,8 @@ def serve(method, route, body, profile, provider=None):
                     "menu": MENU,
                     "drugs": sorted(INGREDIENTS),
                     "units": UNITS,
-                    "openai": False,
-                    "models": [],
+                    "openai": provider is not None,
+                    "models": provider.models if provider else [],
                 },
                 [],
             )
@@ -145,7 +189,7 @@ def serve(method, route, body, profile, provider=None):
                 status, data = lookup(INDEX, body)
                 return status, data, []
             if route == "plan":
-                return 200, plan(body), []
+                return 200, plan(body, provider), []
             if route == "study-plan":
                 return 200, follow_up(body, provider), []
             if route == "study-compare":

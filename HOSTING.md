@@ -22,7 +22,9 @@ The generated `cohortwin/release.json` is ignored by Git. Keep it out of the pub
 
 ## Optional study planner
 
-Hosted AI is off by default. The existing hosted interface and `/api/plan` use local rules. The new authenticated `/api/study-plan` endpoint accepts an explicit `use_ai` flag. To enable it in a future deployment, configure a dedicated production-only secret `CT_STUDY_OPENAI_KEY` on the server. Optionally pin a compatible model using `CT_STUDY_MODEL`. Never ship the secret to a browser. The local CLI key is separate.
+Hosted AI is off until the server has a production-only secret named `CT_STUDY_OPENAI_KEY`. Setting it adds the OpenAI option to **Ask CohorTwin** and enables `use_ai` on `/api/plan` and `/api/study-plan`. Optionally pin a compatible model with `CT_STUDY_MODEL`. Remove the secret and redeploy to turn AI off.
+
+Guests share 100 provider attempts per UTC day, counted in the private Blob store. Each visitor also gets about 10 per ten minutes on each server instance. Repeated masked wording is answered from memory without a new call. These limits reduce cost and are not a replacement for a hard spend limit on the OpenAI project. Never ship the secret to a browser. The local CLI key is separate.
 
 Each invite has 12 provider attempts across sessions and workers. Before calling the provider, the server reserves a create-only private Blob slot with no question, result or patient data. A failed provider call consumes its slot. Storage errors, concurrent slot collisions and exhausted budgets allow only a local interpretation when the grammar supports it. Keep slot objects for the life of the invite. Replacing the invite creates a fresh allowance. Provider charges can apply. The caller cannot select a hosted model or send tool definitions. Study comparisons use the existing release index and the same authenticated session checks.
 
@@ -34,4 +36,4 @@ An opaque random token is part of an eight-hour Secure, HttpOnly, SameSite cooki
 
 ## Verification
 
-Guest access is on by default because the deployed file holds only prechecked totals. Confirm that a signed-out visitor can open `/workspace`, run a reviewed query and see a protected result. Guests never reach the model provider or the profile store. With `CT_GUEST=off`, a signed-out GET of `/workspace` must redirect to the landing page and the report, catalog and POST endpoints must refuse access. Check invite reuse, creating a profile, a fresh login, the safety checks, a protected number, and logout with an isolated temporary invite. Remove the temporary entry and redeploy before distributing access. Inspect runtime errors after the deployment.
+Guest access is on by default because the deployed file holds only prechecked totals. Confirm that a signed-out visitor can open `/workspace`, run a reviewed query and see a protected result. Guests never reach the profile store. With `CT_GUEST=off`, a signed-out GET of `/workspace` must redirect to the landing page and the report, catalog and POST endpoints must refuse access. Check invite reuse, creating a profile, a fresh login, the safety checks, a protected number, and logout with an isolated temporary invite. Remove the temporary entry and redeploy before distributing access. Inspect runtime errors after the deployment.
