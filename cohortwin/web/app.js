@@ -58,9 +58,10 @@ let report,
   probes = null,
   pendingQuery = null,
   queryRun = 0;
+const compactNav = { overview: "Study", ask: "Ask", builder: "Build", quality: "Quality", safety: "Safety" };
 $("nav").innerHTML = Object.keys(names)
   .filter((id) => id !== "api")
-  .map((id) => `<a class="navlink" id="${id}-link" href="#${id}">${icon(id)}${id === "ask" ? '<span>Ask<span class="long-name"> CohorTwin</span></span>' : names[id]}</a>`)
+  .map((id) => `<a class="navlink" id="${id}-link" href="#${id}" aria-label="${names[id]}">${icon(id)}<span class="wide-nav">${names[id]}</span><span class="short-nav">${compactNav[id]}</span></a>`)
   .join("");
 $("#api-link").insertAdjacentHTML("afterbegin", icon("api"));
 $(".protect").innerHTML = icon("shield") + "Privacy guard on";
@@ -274,7 +275,10 @@ function builder() {
     $("#result").textContent = "Counting distinct patients…";
     try {
       const result = await request("count", q);
-      if (id === queryRun) show(result);
+      if (id === queryRun) {
+        show(result);
+        if (matchMedia("(max-width: 800px)").matches) $("#result").scrollIntoView({ block: "nearest" });
+      }
     } catch {
       if (id === queryRun)
         $("#result").textContent = "Unable to run. Check the criteria and local connection.";
@@ -425,7 +429,8 @@ function api() {
  <li><b>within_days</b> · Optional last follow-up day, inclusive. Requires after_drug to be true.</li>
  <li><b>min_lab_days</b> · Minimum distinct qualifying test dates, default 1. Both day fields accept integers from 1 to 36,500.</li></ul></section>
  <section class="card"><h2>Other routes</h2><p>GET /api/report · Aggregate study and row ledger</p><p>GET /api/catalog · Ingredient and unit dictionary, OpenAI availability</p><p>POST /api/probe · Send {} to run isolated tests</p>
- <p>POST /api/plan · Preview rules without accessing the database. Only set use_ai to true to request optional OpenAI processing.</p><pre>{"question":"Study above 6%","use_ai":false}</pre></section></div></div>`;
+ <p>POST /api/plan · Preview criteria. For OpenAI, set use_ai to true and optionally select a model from the catalog.</p><pre>{"question":"Study above 6%","use_ai":false}</pre>
+ <p>POST /api/models · With OpenAI configured, send {} to check project model access. No research question is sent.</p></section></div></div>`;
 }
 function render() {
   queryRun++;
@@ -439,6 +444,7 @@ function render() {
   });
   $("#crumb").innerHTML = icon("quality") + " Research workspace <i>/</i> <b>" + names[id] + "</b>";
   document.title = names[id] + " · CohorTwin";
+  page.dataset.view = id;
   ({ overview, ask, builder, quality, safety, api })[id]();
   page.insertAdjacentHTML(
     "beforeend",

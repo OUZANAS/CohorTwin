@@ -244,6 +244,60 @@ class RemoteInterpreter(unittest.TestCase):
         self.client.request.assert_called_once()
         self.http.read.assert_not_called()
 
+    def test_explicit_account_listing_is_filtered_cached_and_does_not_send_questions(
+        self,
+    ):
+        self.http.read.return_value = json.dumps(
+            {
+                "data": [
+                    {"id": "gpt-6-luna"},
+                    {"id": "gpt-4.1-mini"},
+                    {"id": "gpt-image-1"},
+                    {"id": "other", "owned_by": self.key},
+                    {"id": "untrusted/<tag>"},
+                ]
+            }
+        ).encode()
+        info = self.provider.list_models()
+        self.assertEqual(info["models"], ("gpt-6-luna", "gpt-4.1-mini"))
+        self.assertEqual(self.provider.list_models(), info)
+        self.client.request.assert_called_once()
+        self.assertEqual(self.client.request.call_args.args, ("GET", "/v1/models"))
+        self.assertNotIn(self.key, json.dumps(info))
+        body = {"question": "Study", "use_ai": True, "model": "gpt-4.1-mini"}
+        self.http.read.return_value = response(roles(later=True))
+        self.assertEqual(plan(body, self.provider)["model"], body["model"])
+        self.assertEqual(
+            json.loads(self.client.request.call_args.args[2])["model"], body["model"]
+        )
+
+    def test_model_choice_is_per_request_and_rejects_unlisted_ids(self):
+        body = {"question": "Study", "use_ai": True}
+        for extra in (
+            {"model": "unknown"},
+            {"model": []},
+            {"model": None},
+            {"model": "gpt-6-luna", "use_ai": False},
+        ):
+            with self.assertRaises(InvalidQuery):
+                plan(body | extra, self.provider)
+        self.client.request.assert_not_called()
+        self.http.read.return_value = response(roles(later=True))
+        self.assertEqual(
+            plan(body | {"model": "gpt-6.2-sol"}, self.provider)["model"], "gpt-6.2-sol"
+        )
+        self.assertEqual(plan(body, self.provider)["model"], "gpt-6-luna")
+
+    def test_unavailable_model_is_never_silently_substituted(self):
+        self.http.status = 403
+        body = {"question": "Study", "use_ai": True, "model": "gpt-6.3-astra"}
+        result = plan(body, self.provider)
+        self.assertEqual((result["mode"], result["reason"]), ("fallback", "access"))
+        self.assertNotIn("model", result)
+        self.client.request.assert_called_once()
+        self.assertEqual(self.provider.list_models(), {"issue": "access"})
+        self.http.read.assert_not_called()
+
     def test_hidden_key_is_optional_and_never_a_command_line_argument(self):
         with (
             patch.dict(os.environ, {}, clear=True),

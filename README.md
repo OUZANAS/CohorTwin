@@ -8,7 +8,7 @@ CohorTwin runs locally with Python and SQLite. It checks the people behind the a
 
 ## Run in one command
 
-Use **Python 3.11 or newer** with its standard SQLite module. The entire study, dashboard, example questions and tests work offline without credentials or extra packages. OpenAI is optional. Download and unzip the four synthetic CSVs from the **Download the data** link in the official problem statement. Keep them outside this repository.
+Use **Python 3.11 or newer** with its standard SQLite module. The study, dashboard, five example questions and automated tests work offline without credentials or extra packages. OpenAI adds support for more flexible phrasing. Download and unzip the four synthetic CSVs from the **Download the data** link in the official problem statement. Keep them outside this repository.
 
 From the project directory, replace the path with the folder that directly contains `patients.csv`, `conditions.csv`, `medications.csv` and `observations.csv`.
 
@@ -37,11 +37,24 @@ Open **Ask CohorTwin**. The final round asks us to answer a new research questio
 3. Try **Raise the cutoff** for a strict HbA1c above 6% (**36 patients**). Try **Include the boundary** for HbA1c at least 5.7%. The nested comparison is protected. No number, difference or result download is provided for that request.
 4. To start fresh, omit “Study”. Try “How many patients were prescribed lisinopril?” or “How many patients have type 2 diabetes?” **Edit rules** transfers a plan to the full builder without running it.
 
-![Ask CohorTwin showing a revised follow-up window and two qualifying test days](docs/ask.png)
+![Ask CohorTwin showing the live Terra interpretation and 18 patients with two qualifying test days](docs/ask.png)
+
+<details>
+<summary>See the phone workflow with GPT-6 Luna</summary>
+
+<img src="docs/phone-ask.png" width="29%" alt="Select a question and model on a phone-sized screen">
+<img src="docs/phone-review.png" width="29%" alt="Review the criteria before running locally">
+<img src="docs/phone-result.png" width="29%" alt="Read the local count and save the approved query">
+
+</details>
 
 ### Optional OpenAI interpretation
 
-Run `python run.py --serve --ask-key --open` after building. Use the same `--home` if customized. Enter a key only in the hidden terminal prompt, or press Enter for offline mode. A server process with `OPENAI_API_KEY` already set uses it automatically. Keep credentials out of files, command arguments and screen shares. No API call happens at startup. Uncheck **Use OpenAI** to stay offline. The optional mode can incur API charges.
+Run `python run.py --serve --ask-key --open` after building. Use the same `--home` if customized. Enter a key only in the hidden terminal prompt, or press Enter for offline mode. A server process with `OPENAI_API_KEY` already set uses it automatically. Keep credentials out of files, command arguments and screen shares. No API call happens at startup. Choose **Local rules · offline** in the **Model** menu for local interpretation. The optional OpenAI mode can incur API charges.
+
+Start with **GPT-6 Luna**. The picker also offers **GPT-6.1 Terra**, **GPT-6.2 Sol** and **GPT-6.3 Astra**. **Check access** asks the server for [the project's model list](https://developers.openai.com/api/reference/resources/models/methods/list), with no question attached. The server caches the list and filters it to recognized text model IDs. Listing a model does not guarantee support for structured output. A failed request never triggers a second paid model. On phones, the examples appear directly below the question. Tap **Review plan**, then **Run locally**. The answer appears above the detailed rules.
+
+Live checks on the supplied synthetic extract reproduced the original 66 patients with Luna. Luna and Terra both interpreted the longer two-day question, which returned 18. The browser shows the model used for a successful plan, and the saved query includes its ID. Changing the model or the question invalidates the previous result. Other project models have not been individually tested.
 
 Try **Rephrase with OpenAI** to see how a longer sentence can map to the same two rules. OpenAI labels the roles of placeholders in a controlled English question. SQL, counts and the descriptions of cohort rules are produced locally. The model has no tools or database connection.
 
@@ -49,7 +62,8 @@ Try **Rephrase with OpenAI** to see how a longer sentence can map to the same tw
 - Only approved words, comparison symbols and placeholders form the model input. “HbA1c above 6% after metformin” becomes `LAB above N1 percent after MED`. Diagnoses, medication names, lab names and numeric values are bound locally. The adapter sends that wording with fixed instructions and a strict schema to the [OpenAI Responses API](https://developers.openai.com/api/docs/guides/structured-outputs). It requests `store: false`. [Provider retention policies](https://developers.openai.com/api/docs/guides/your-data) still apply. Use only synthetic questions.
 - Every numeric slot must be used exactly once. Local checks reject unsupported operators, ungrounded values, conflicts with nearby wording and disagreements with an available offline interpretation. Human review still matters. A structurally valid interpretation can misunderstand a question. Only **Run locally** submits the reviewed filters through the ordinary privacy guard.
 - The interpreter supports the original study, type 2 diabetes, one recognized generic drug, minimum age at first start, HbA1c comparisons and follow-up in days. Use the builder for other codes. Counts are descriptive and cannot answer questions about causes, treatment recommendations or individual people.
-- The default model is [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna). Set `OPENAI_MODEL` in the server environment for another compatible model. The adapter permits one active request and 30 attempts per process, with a 12-second socket timeout and no automatic retries. An unavailable provider gives **Local fallback** for supported questions. Clarification or conflicting interpretations stop before execution.
+- The default model is [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna). Set `OPENAI_MODEL` in the server environment for another compatible default. The adapter permits one active request and 30 planning attempts per process, with a 12-second socket timeout and no automatic retries. An unavailable provider gives **Local fallback** for supported questions. Clarification or conflicting interpretations stop before execution.
+- `GET /api/catalog` exposes the configured model choices. `POST /api/models` accepts `{}` to check access. `POST /api/plan` with `use_ai` set to true accepts an optional `model` from the server list. The selection applies only to that request. Unlisted IDs are rejected locally. API keys are never accepted by these browser endpoints.
 
 ## Reproduce the study
 

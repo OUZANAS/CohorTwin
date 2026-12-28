@@ -99,6 +99,7 @@ class Handler(BaseHTTPRequestHandler):
                     "drugs": sorted(INGREDIENTS),
                     "units": UNITS,
                     "openai": self.server.planner is not None,
+                    "models": getattr(self.server.planner, "models", ()),
                 },
             )
         self.send_error(404)
@@ -119,6 +120,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, probe())
             if self.path == "/api/plan":
                 return self.reply(200, plan(body, self.server.planner))
+            if self.path == "/api/models":
+                if body != {} or self.server.planner is None:
+                    raise InvalidQuery()
+                return self.reply(200, self.server.planner.list_models())
             if self.path != "/api/count":
                 return self.send_error(404)
             with closing(connect(self.server.db_path)) as db:

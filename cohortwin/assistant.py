@@ -244,30 +244,44 @@ def materialize(sketch, roles):
 
 def plan(body, provider=None):
     """Never run a query here. The user approves a separate /api/count request."""
-    check(type(body) is dict and set(body) == {"question", "use_ai"})
+    check(
+        type(body) is dict
+        and set(body) in ({"question", "use_ai"}, {"question", "use_ai", "model"})
+    )
     check(type(body["use_ai"]) is bool)
+    if "model" in body:
+        check(body["use_ai"] and type(body["model"]) is str)
+        check(body["model"] in getattr(provider, "models", ()))
     try:
         sketch = mask(body["question"])
     except InvalidQuery:
         return {"issue": "vocabulary"}
     local = local_roles(sketch.text)
     mode = "local"
+    meta = {}
     if body["use_ai"]:
         check(provider is not None)
         try:
-            remote = provider.interpret(sketch.text)
-        except RuntimeError:
+            if "model" in body:
+                remote = provider.interpret(sketch.text, model=body["model"])
+            else:
+                remote = provider.interpret(sketch.text)
+        except RuntimeError as error:
             mode = "fallback"
+            meta["reason"] = getattr(error, "reason", "connection")
         else:
+            choices = getattr(provider, "models", ())
+            if isinstance(choices, tuple) and choices:
+                meta["model"] = body.get("model", choices[0])
             try:
                 query = materialize(sketch, remote)
                 if local is not None:
                     check(materialize(sketch, local) == query)
             except InvalidQuery:
                 return {"issue": "review", "sketch": sketch.text}
-            return {"mode": "openai", "query": query, "sketch": sketch.text}
+            return {"mode": "openai", "query": query, "sketch": sketch.text, **meta}
     try:
         query = materialize(sketch, local)
     except InvalidQuery:
-        return {"issue": "unsupported", "mode": mode, "sketch": sketch.text}
-    return {"mode": mode, "query": query, "sketch": sketch.text}
+        return {"issue": "unsupported", "mode": mode, "sketch": sketch.text, **meta}
+    return {"mode": mode, "query": query, "sketch": sketch.text, **meta}

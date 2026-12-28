@@ -10,6 +10,21 @@ from .assistant import ROLES, SLOTS
 from .query import OPS
 
 DEFAULT_MODEL = "gpt-6-luna"
+SUGGESTED = (DEFAULT_MODEL, "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra")
+# Other plain text models can be selected only if listed by the project.
+TEXT_MODEL = re.compile(
+    r"gpt-(?:4o|4\.1|[56](?:\.\d+)?)(?:-(?:mini|nano|luna|terra|sol|astra))?(?:-\d{4}-\d{2}-\d{2})?"
+)
+
+
+class PlannerUnavailable(RuntimeError):
+    """Public reason codes are fixed locally. Never forward provider messages."""
+
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(reason)
+
+
 INSTRUCTIONS = """Assign placeholders in an aggregate research question to roles.
 DX is a diagnosis, MED is a medication and LAB is a percentage lab. Only these
 concepts and the original study are supported. 'study' keeps all baseline rules,
@@ -56,47 +71,93 @@ def parse_response(data):
 
 class OpenAIPlanner:
     def __init__(self, key, model=DEFAULT_MODEL, budget=30):
-        if not re.fullmatch(r"[!-~]{1,512}", key) or not re.fullmatch(
-            r"[\w.-]{1,80}", model
+        if (
+            not re.fullmatch(r"[!-~]{1,512}", key)
+            or not re.fullmatch(r"(?:gpt-|o[1-9])[\w.-]{0,76}", model)
+            or model == key
         ):
             raise ValueError("Invalid planner configuration")
         self._key = key
-        self._model = model
+        self.models = tuple(dict.fromkeys((model, *SUGGESTED)))
+        self._listed = None
         self._remaining = budget
         self._gate = threading.Lock()
 
-    def interpret(self, sketch):
+    def _request(self, path, payload=None):
+        headers = {
+            "Authorization": "Bearer " + self._key,
+            "Content-Type": "application/json",
+        }
+        with closing(
+            http.client.HTTPSConnection("api.openai.com", timeout=12)
+        ) as client:
+            if payload is None:
+                client.request("GET", path, headers=headers)
+            else:
+                client.request("POST", path, json.dumps(payload), headers)
+            response = client.getresponse()
+            if response.status != 200:
+                reasons = {
+                    401: "auth",
+                    403: "access",
+                    404: "access",
+                    429: "limit",
+                    400: "incompatible",
+                }
+                raise PlannerUnavailable(reasons.get(response.status, "connection"))
+            limit = 65536 if payload else 524288
+            data = response.read(limit + 1)
+            if len(data) > limit:
+                raise PlannerUnavailable("response")
+            return data
+
+    def list_models(self):
+        """A user-initiated check. Never send a question or return non-model metadata."""
         if not self._gate.acquire(blocking=False):
-            raise RuntimeError()
+            return {"issue": "busy"}
+        try:
+            if self._listed is None:
+                data = json.loads(self._request("/v1/models"))["data"]
+                listed = {m["id"] for m in data if isinstance(m["id"], str)}
+                names = [m for m in self.models if m in listed]
+                names += sorted(
+                    m for m in listed if TEXT_MODEL.fullmatch(m) and m not in names
+                )
+                self._listed = tuple(names)
+                self.models = tuple(dict.fromkeys((*self.models, *names)))
+            return {"models": self._listed}
+        except PlannerUnavailable as error:
+            return {"issue": error.reason}
+        except (
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+            KeyError,
+            TypeError,
+            RecursionError,
+        ):
+            return {"issue": "connection"}
+        finally:
+            self._gate.release()
+
+    def interpret(self, sketch, model=None):
+        if model is not None and model not in self.models:
+            raise ValueError("Unsupported model")
+        if not self._gate.acquire(blocking=False):
+            raise PlannerUnavailable("busy")
         try:
             if self._remaining < 1:
-                raise RuntimeError()
+                raise PlannerUnavailable("budget")
             self._remaining -= 1
-            body = json.dumps(
-                {
-                    "model": self._model,
-                    "instructions": INSTRUCTIONS,
-                    "input": sketch,
-                    "text": {"format": FORMAT},
-                    "store": False,
-                    "max_output_tokens": 1024,
-                }
-            )
-            headers = {
-                "Authorization": "Bearer " + self._key,
-                "Content-Type": "application/json",
+            body = {
+                "model": model or self.models[0],
+                "instructions": INSTRUCTIONS,
+                "input": sketch,
+                "text": {"format": FORMAT},
+                "store": False,
+                "max_output_tokens": 1024,
             }
-            with closing(
-                http.client.HTTPSConnection("api.openai.com", timeout=12)
-            ) as client:
-                client.request("POST", "/v1/responses", body, headers)
-                response = client.getresponse()
-                if response.status != 200:
-                    raise RuntimeError()
-                data = response.read(65537)
-                if len(data) > 65536:
-                    raise RuntimeError()
-                return parse_response(data)
+            return parse_response(self._request("/v1/responses", body))
         except (
             OSError,
             http.client.HTTPException,
@@ -108,6 +169,6 @@ class OpenAIPlanner:
             RecursionError,
         ):
             # Neither provider details nor exception strings belong in the UI or logs.
-            raise RuntimeError() from None
+            raise PlannerUnavailable("connection") from None
         finally:
             self._gate.release()

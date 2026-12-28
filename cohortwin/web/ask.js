@@ -7,8 +7,31 @@ const examples = [
   ["Include the boundary", "Study with HbA1c at least 5.7%."],
   ["New cohort", "How many patients were prescribed lisinopril?"],
   ["Rephrase with OpenAI", "In the original study, how many still qualify if we require at least two separate test days within the first 1,825 days?"],
+  ["Original study", "How many adults with type 2 diabetes started metformin and had a later HbA1c above 5.7%?"],
 ];
 const operators = { gt: ">", gte: "≥", lt: "<", lte: "≤", eq: "=" };
+const modelNames = {
+  "gpt-6-luna": "GPT-6 Luna",
+  "gpt-6.1-terra": "GPT-6.1 Terra",
+  "gpt-6.2-sol": "GPT-6.2 Sol",
+  "gpt-6.3-astra": "GPT-6.3 Astra",
+};
+const modelHints = {
+  "gpt-6-luna": "Recommended for cohort questions.",
+  "gpt-6.1-terra": "For quick interpretation.",
+  "gpt-6.2-sol": "For more complex phrasing.",
+  "gpt-6.3-astra": "Higher cost. Best for complex questions.",
+};
+const providerIssues = {
+  budget: "The 30-request session limit was reached.",
+  busy: "Another OpenAI request is in progress.",
+  auth: "OpenAI did not accept the server key.",
+  access: "This project cannot access the selected model.",
+  limit: "OpenAI reported a rate or usage limit.",
+  incompatible: "The model did not accept this request format.",
+};
+let selectedModel, projectModels;
+const modelName = (id) => modelNames[id] ?? id;
 
 function ruleList(q) {
   return [
@@ -71,37 +94,73 @@ function ask() {
   const ai = catalog.openai;
   page.innerHTML = heading(
     "Ask CohorTwin",
-    "Ask a question, check the rules, then count matching patients on this computer.",
+    "Review the criteria before counting patients locally.",
     tag(icon("shield") + " Local counts only"),
   ) + `<div class="grid ask-grid"><div class="stack">
     <form class="card" id="ask-form">
       <div class="row"><h2><label for="question">${icon("ask")} Research question</label></h2>
-      ${ai ? '<label class="switch"><input id="use-ai" type="checkbox" checked>Use OpenAI</label>' : tag("Local rules", "gray")}</div>
+        <button class="textlink" type="button" id="privacy-info">${icon("shield")} Privacy</button></div>
       <textarea id="question" required rows="3" maxlength="300" autocomplete="off" spellcheck="false" aria-describedby="scope"></textarea>
-      <small id="scope">Use “Study” to keep the original criteria. For a new cohort, try type 2 diabetes, a generic drug or an HbA1c cutoff.</small>
-      <div class="row"><button class="textlink" type="button" id="privacy-info">${icon("shield")} Data privacy</button>
-      <button id="preview">Review plan ${icon("right")}</button></div>
-      <small id="mode-note"></small>
+      <small id="scope">Start with “Study” to keep the original rules. Omit it for a new cohort.</small>
+      <div class="row model-row">
+        ${ai ? '<label class="model-choice"><span>Model</span><select id="model" aria-label="Choose interpreter or OpenAI model"></select></label>' : tag("Local rules", "gray")}
+        <button id="preview">Review plan ${icon("right")}</button>
+      </div>
+      <div class="mode-info"><small id="mode-note"></small>
+        ${catalog.models?.length ? '<button class="textlink" id="list-models" type="button">Check access</button>' : ""}</div>
+      <small id="model-status" role="status"></small>
     </form>
-    <section class="card examples"><h2>Try a question</h2><p>Select an example to edit it before review.</p>
-    ${examples.map(([title, text], i) => `<button id="example-${i}" class="sample" data-index="${i}"><span><b>${title}</b><small>${text}</small></span>${icon("right")}</button>`).join("")}</section>
+    <section class="card examples"><h2>Try a question</h2><p>Pick one to edit before review.</p>
+    <div class="samples">${examples.map(([title, text], i) => `<button type="button" id="example-${i}" class="sample" data-index="${i}"><span><b>${title}</b><small>${text}</small></span>${icon("right")}</button>`).join("")}</div></section>
     </div>
     <section class="card review" id="review" tabindex="-1">
       <div class="row"><h2 id="plan-title"></h2><span id="source"></span></div>
+      <div class="review-question" id="review-question"></div>
       <p id="review-hint"></p><div id="criteria"></div>
       <div class="row" id="run-actions"><button class="outline" id="edit-plan">${icon("builder")} Edit rules</button>
       <button id="approve">${icon("play")} Run locally</button></div>
       <div id="answer" role="status"></div>
       <button id="save-plan" class="textlink" hidden>${icon("export")} Save query and result</button>
+      <button id="ask-again" class="outline" hidden>${icon("refresh")} Ask another question</button>
       <details id="receipt"><summary>Inspect request</summary><small id="sketch-label"></small>
       <pre id="sketch"></pre><small>Local count request · POST /api/count</small><pre id="structured"></pre></details>
     </section></div>`;
   const input = $("#question"), preview = $("#preview"), approve = $("#approve"),
     actions = $("#run-actions"), title = $("#plan-title"), receipt = $("#receipt"),
     hint = $("#review-hint"), source = $("#source"), answer = $("#answer");
-  const useAI = () => Boolean($("#use-ai")?.checked);
+  const selector = $("#model"), access = $("#list-models"), status = $("#model-status");
+  const useAI = () => Boolean(selector?.value);
+  const mobile = () => matchMedia("(max-width: 800px)").matches;
+  function populateModels() {
+    if (!selector) return;
+    const models = projectModels ?? (catalog.models?.length ? catalog.models : ["default"]);
+    selector.replaceChildren();
+    const suggested = document.createElement("optgroup"), other = document.createElement("optgroup");
+    suggested.label = "OpenAI · suggested";
+    other.label = "Other project models";
+    for (const id of models) {
+      const group = id === "default" || Object.hasOwn(modelNames, id) ? suggested : other;
+      group.append(new Option(id === "default" ? "OpenAI" : modelName(id), id));
+    }
+    if (suggested.childElementCount) selector.append(suggested);
+    if (other.childElementCount) selector.append(other);
+    selector.add(new Option("Local rules · offline", ""));
+    if (selectedModel === "" || models.includes(selectedModel)) selector.value = selectedModel;
+    selectedModel = selector.value;
+    if (projectModels && access) access.hidden = true;
+  }
+  populateModels();
+  function markSample() {
+    document.querySelectorAll(".sample").forEach((button) =>
+      button.setAttribute("aria-pressed", String(examples[button.dataset.index][1] === input.value)));
+  }
   function reset() {
     queryRun++;
+    markSample();
+    $("#review").dataset.state = "draft";
+    $("#review-question").textContent = "";
+    $("#ask-again").hidden = true;
+    preview.innerHTML = "Review plan " + icon("right");
     preview.disabled = false;
     actions.hidden = receipt.hidden = true;
     $("#save-plan").hidden = true;
@@ -115,27 +174,72 @@ function ask() {
     hint.textContent = "Review a question to see which rules change.";
     displayRules(preset);
     $("#mode-note").textContent = useAI()
-      ? "Review sends masked wording to OpenAI. API charges may apply."
-      : "Offline mode. Questions and data stay on this computer.";
+      ? (modelHints[selector.value] ?? "Requires structured output support.") + " OpenAI receives masked wording. API charges may apply."
+      : "Offline. Your question and data stay on this computer.";
+    if (access) access.hidden = !useAI() || Boolean(projectModels);
+    if (useAI() && projectModels) {
+      $("#mode-note").textContent += ` ${projectModels.length} models listed.`;
+    }
   }
   input.value = examples[0][1];
   reset();
-  input.oninput = reset;
-  if (ai) $("#use-ai").onchange = reset;
+  input.oninput = () => {
+    status.textContent = "";
+    reset();
+  };
+  if (ai) selector.onchange = () => {
+    selectedModel = selector.value;
+    status.textContent = "";
+    reset();
+  };
+  if (access) access.onclick = async () => {
+    access.disabled = true;
+    status.textContent = "Checking which models OpenAI lists for this project…";
+    try {
+      const result = await request("models", {});
+      if (!access.isConnected) return;
+      if (result.issue || !result.models?.length) {
+        status.textContent = providerIssues[result.issue] ?? "No model list available. You can still try the suggested options.";
+        return;
+      }
+      const previous = selectedModel;
+      projectModels = result.models;
+      populateModels();
+      if (previous !== selectedModel) {
+        selector.value = selectedModel = "";
+        reset();
+      }
+      status.textContent = (previous !== selectedModel ? "Previous model unavailable. Choose a model to continue. " : "") +
+        `${projectModels.length} models listed. Structured output support may vary.`;
+    } catch {
+      status.textContent = "Could not reach the model list. Suggested options are still available.";
+    } finally {
+      access.disabled = false;
+    }
+  };
+  $("#ask-again").onclick = () => {
+    reset();
+    input.focus({ preventScroll: true });
+    input.select();
+    window.scrollTo(0, 0);
+  };
   document.querySelectorAll(".sample").forEach((button) => {
     button.onclick = () => {
+      status.textContent = "";
       input.value = examples[Number(button.dataset.index)][1];
       reset();
-      input.focus();
+      if (mobile()) window.scrollTo(0, 0);
+      else input.focus();
     };
   });
   $("#privacy-info").onclick = () => modal("What leaves this computer?",
     `<p>Use only synthetic research questions. Leave out names, identifiers and secrets.</p>
     <p>Local rules work offline. With OpenAI enabled, Review plan sends approved words and placeholders such as DX, MED, LAB and N1 with fixed instructions. For example, “HbA1c above 6%” becomes “LAB above N1 percent”.</p>
     <p>The model assigns roles to placeholders. CohorTwin restores values locally. Patient records, study counts and query results stay here. Inspect request shows the masked wording.</p>
-    <p>${ai ? "Uncheck Use OpenAI to stay offline." : "To enable OpenAI, start the server with --ask-key and use the hidden terminal prompt."} The manual cohort builder is always available.</p>`);
+    <p>${ai ? "Choose Local rules to stay offline. Check access requests only your project’s model list." : "To enable OpenAI, start the server with --ask-key and use the hidden terminal prompt."} The manual cohort builder is always available.</p>`);
   function problem(message) {
     title.textContent = "Check the question";
+    $("#ask-again").hidden = false;
     source.innerHTML = tag("No query run", "warn");
     hint.textContent = message;
     $("#criteria").hidden = true;
@@ -145,31 +249,39 @@ function ask() {
     event.preventDefault();
     reset();
     const id = queryRun;
+    input.blur();
     preview.disabled = true;
+    preview.textContent = "Checking…";
+    $("#review").dataset.state = "review";
     title.textContent = "Checking your question…";
     source.replaceChildren();
     hint.textContent = "The database has not been queried.";
     $("#criteria").hidden = true;
     try {
-      const plan = await request("plan", { question: input.value.trim(), use_ai: useAI() });
+      const payload = { question: input.value.trim(), use_ai: useAI() };
+      if (useAI() && selector.value !== "default") payload.model = selector.value;
+      const plan = await request("plan", payload);
       if (id !== queryRun) return;
+      const fallback = plan.mode === "fallback" ? (providerIssues[plan.reason] ?? "OpenAI unavailable.") + " " : "";
       if (plan.issue) {
         const reason = {
           vocabulary: "Use a short study question with supported terms. Unrecognized wording is blocked locally before any OpenAI call.",
           review: "The interpretation was ambiguous or failed a local check. Try simpler wording or choose the criteria yourself.",
           unsupported: "Try “Study above 6%” or “Study within 365 days”. Use the builder for other codes and combinations.",
         };
-        problem((plan.mode === "fallback" ? "OpenAI unavailable. " : "") + reason[plan.issue]);
+        problem(fallback + reason[plan.issue]);
         return;
       }
       const q = plan.query;
+      $("#review-question").textContent = input.value.trim();
       title.textContent = "Review criteria";
       source.innerHTML = plan.mode === "openai" ? tag(icon("ask") + " OpenAI plan") :
         plan.mode === "fallback" ? tag("Local fallback", "warn") : tag("Local rules", "gray");
-      hint.textContent = (plan.mode === "fallback" ? "OpenAI unavailable. Local rules applied. " : "") +
-        "Check the interpretation. Changes from the original study are highlighted.";
       $("#criteria").hidden = actions.hidden = receipt.hidden = false;
       displayRules(q);
+      const changes = document.querySelectorAll("#criteria .changed").length;
+      hint.textContent = (plan.model ? modelName(plan.model) + " · " : "") + fallback +
+        (changes ? `${changes} ${changes === 1 ? "rule differs" : "rules differ"} from the original study.` : "All rules match the original study.");
       $("#sketch-label").textContent = plan.mode === "local" ? "Masked wording · kept local" :
         plan.mode === "fallback" ? "Masked wording · OpenAI unavailable" : "Masked wording sent to OpenAI";
       $("#sketch").textContent = plan.sketch;
@@ -185,12 +297,17 @@ function ask() {
           const result = await request("count", q);
           if (id !== queryRun) return;
           localAnswer(result, q);
+          $("#ask-again").hidden = false;
+          $("#review").dataset.state = "result";
+          title.textContent = result.withheld ? "Privacy review" : "Cohort result";
+          approve.innerHTML = icon("check") + " Complete";
           if (!result.withheld) {
             const save = $("#save-plan");
             save.hidden = false;
             save.onclick = () => downloadJSON("cohortwin-query.json", {
               dataset: "Coherent Data Set · synthetic",
               interpretation: plan.mode,
+              ...(plan.model ? { model: plan.model } : {}),
               endpoint: "POST /api/count",
               query: q,
               result,
@@ -202,15 +319,24 @@ function ask() {
             approve.disabled = false;
           }
         }
-        if (id === queryRun) answer.scrollIntoView({ block: "nearest" });
+        if (id === queryRun) {
+          if (mobile()) {
+            $("#review").focus({ preventScroll: true });
+            $("#review").scrollIntoView({ block: "start" });
+          } else {
+            answer.scrollIntoView({ block: "nearest" });
+          }
+        }
       };
     } catch {
       if (id === queryRun) problem("Preview unavailable. Check your connection to the local server.");
     } finally {
       if (id === queryRun) {
         preview.disabled = false;
+        preview.innerHTML = "Review plan " + icon("right");
+        approve.innerHTML = icon("play") + " Run locally";
         $("#review").focus({ preventScroll: true });
-        $("#review").scrollIntoView({ block: "nearest" });
+        $("#review").scrollIntoView({ block: mobile() ? "start" : "nearest" });
       }
     }
   };

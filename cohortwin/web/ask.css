@@ -18,7 +18,21 @@
 #ask-form h2 label { font: inherit; }
 #ask-form .row:first-child { margin-top: 0; }
 #ask-form h2 svg { color: var(--green); }
-.switch { flex: none; }
+.short-nav { display: none; }
+.model-choice { min-width: 0; flex: 1; color: var(--muted); font-size: 12px; }
+.model-choice select { color: var(--ink); font-weight: 600; text-overflow: ellipsis; }
+#ask-form .model-row { align-items: flex-end; }
+#ask-form .model-row .tag { margin-bottom: 6px; }
+.mode-info { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+.mode-info button { flex: none; font-size: 12px; }
+#model-status:not(:empty) { margin-top: 9px; color: var(--green); }
+.review-question { display: none; }
+#ask-form, #review, #result { scroll-margin-top: 14px; }
+#review:focus { outline: none; }
+#review:focus-visible { outline: 2px solid #33ac91; outline-offset: 3px; }
+#ask-again { margin-top: 16px; }
+.sample[aria-pressed=true] b, .sample[aria-pressed=true] svg { color: var(--green); }
+.sample[aria-pressed=true] b::before { content: "✓ "; }
 #question {
   margin: 17px 0 6px;
   padding: 14px 16px;
@@ -33,7 +47,6 @@
   border-radius: 10px;
 }
 #question:focus { outline: 2px solid var(--aqua); }
-#mode-note { margin-top: 14px; }
 .examples > p { padding-bottom: 11px; }
 .sample {
   padding: 12px 0;
@@ -87,22 +100,151 @@
 #receipt small { margin: 14px 0 4px; }
 #receipt pre { margin: 0; }
 @media (max-width: 970px) {
-  .long-name { display: none; }
+  .wide-nav { display: none; }
+  .short-nav { display: inline; }
 }
 @media (max-width: 800px) {
+  html { scroll-padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+  body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  aside {
+    position: relative;
+    overflow: visible;
+    padding: env(safe-area-inset-top) 64px 0 16px;
+    min-height: 58px;
+    border-right: none;
+    align-items: center;
+  }
+  .bottom #api-link { font-size: 13px; padding: 10px; min-height: 44px; }
+  .api-wide, .protect, #export span { display: none; }
+  header {
+    position: absolute;
+    inset: calc(7px + env(safe-area-inset-top)) 12px auto auto;
+    padding: 0;
+    min-height: 44px;
+    z-index: 4;
+  }
+  #export { width: 44px; height: 44px; }
+  #export svg { width: 19px; height: 19px; }
+  aside nav {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    position: fixed;
+    inset: auto 0 0;
+    padding: 6px max(6px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    background: white;
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -4px 20px #00252108;
+  }
+  aside nav .navlink {
+    align-items: center;
+    justify-content: center;
+    padding: 4px 0;
+    gap: 3px;
+    min-height: 53px;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  aside nav .navlink svg { width: 21px; height: 21px; }
+  main { padding: 20px max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left)); }
+  .heading { margin-bottom: 15px; }
+  .heading p { font-size: 14px; line-height: 1.45; }
+  #page[data-view="ask"] .heading > .tag { display: none; }
+  #page[data-view="ask"] .heading h1 { font-size: 25px; }
+  .card { padding: 18px; }
+  .hero { padding: 22px; }
+  .hero .number { font-size: 60px; }
+  .hero p { max-width: 86%; }
+  .hero-links { justify-content: space-between; width: 100%; }
+  .ask-link, .hero-links .button, button:not(.textlink,.guard-info), summary { min-height: 44px; }
+  .hero-links .ask-link { background: #074c47e8; padding-inline: 7px; border-radius: 9px; }
+  input:not([type="checkbox"]), select { font-size: 16px; min-height: 44px; }
+  #form section { padding: 15px 0; }
+  #form section > label:first-child { font-size: 15px; }
+  #form input[type="checkbox"] { height: 20px; width: 20px; vertical-align: -4px; }
+  #form .row { gap: 10px; }
+  #form section:nth-of-type(3) .row:first-of-type label:first-child { flex: 1 0 100%; }
+  #form .follow-up { align-items: end; }
+  #form .row label { min-width: 0; }
+  #form input { min-width: 0; }
+  #form small { line-height: 1.5; }
+  .tablewrap table { white-space: normal; }
+  .tablewrap thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .tablewrap table, .tablewrap tbody { display: block; }
+  .tablewrap tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); position: relative; padding: 13px 0; gap: 7px; }
+  .tablewrap tr:not(:last-child) { border-bottom: 1px solid var(--line); }
+  .tablewrap td { padding: 0; text-align: left; border: none; font-size: 13px; }
+  .tablewrap td:first-child { grid-column: 1 / -1; font-weight: 600; font-size: 14px; }
+  .tablewrap td:last-child { position: absolute; top: 13px; right: 0; }
+  .tablewrap td:nth-child(2)::before { content: "Read"; }
+  .tablewrap td:nth-child(3)::before { content: "Kept"; }
+  .tablewrap td:nth-child(4)::before { content: "Set aside"; }
+  .tablewrap td::before { display: block; color: var(--muted); font-size: 12px; }
   .ask-grid { grid-template-columns: minmax(0, 1fr); }
   .ask-grid .stack { display: contents; }
-  .examples { grid-row: 3; }
+  .examples { grid-row: 2; }
+  .examples > p, .sample small, .sample svg { display: none; }
+  .samples { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .samples .sample {
+    border: 1px solid #d5e4e3;
+    padding: 10px 8px;
+    border-radius: 10px;
+    justify-content: center;
+    text-align: center;
+    font-size: 13px;
+  }
+  .samples button.sample[aria-pressed=false]:hover { background: white; }
+  .samples button.sample[aria-pressed=true], .samples button.sample[aria-pressed=true]:hover { background: #e5f7f1; border-color: #90cab9; }
+  .samples #example-5 { grid-row: 1; grid-column: 1; }
+  .samples:has(#example-4[hidden]) #example-3 { grid-column: 1 / -1; }
+  #review[data-state="draft"] { display: none; }
+  #review[data-state="result"] { display: flex; flex-direction: column; }
+  #review[data-state="result"] #criteria { order: 2; }
+  #review[data-state="result"] #run-actions { order: 3; margin-top: 6px; }
+  #review[data-state="result"] #approve { display: none; }
+  #review[data-state="result"] #receipt { order: 4; }
+  #review[data-state="result"] #answer { margin-top: 12px; }
+  #review[data-state="result"] #save-plan { align-self: center; }
+  #review[data-state="result"] #ask-again { margin-top: 8px; }
+  #review[data-state="result"] #review-hint { font-size: 13px; }
+  #review-question:not(:empty) {
+    display: block;
+    padding: 10px 12px;
+    border-left: 3px solid var(--green);
+    background: #f3f8f8;
+    line-height: 1.45;
+    margin: 12px 0;
+    overflow-wrap: anywhere;
+  }
+  .ask-grid:has(#review:not([data-state="draft"])) .examples { grid-row: 3; }
+  #question { margin-top: 10px; padding: 12px; line-height: 1.45; }
+  #ask-form .model-row { flex-wrap: nowrap; }
+  .model-choice select { padding: 8px; font-size: 16px; }
+  #privacy-info { min-height: 40px; }
+  #preview { min-width: 118px; padding-inline: 12px; font-size: 14px; }
+  #run-actions button { flex: 1; min-height: 46px; padding-inline: 8px; }
+  #ask-again { width: 100%; }
+  #save-plan { min-height: 44px; margin-top: 6px; }
+  #list-models { min-height: 44px; }
+  #criteria > div { padding: 10px 7px; }
+  .mode-info { gap: 8px; margin-top: 10px; }
   .ask-grid { gap: 14px; }
   .hero-links { gap: 10px; }
   .hero-links .button, .ask-link { font-size: 12px; }
 }
 @media (max-width: 450px) {
-  nav .navlink { padding-inline: 3px; font-size: 10px; }
   .hero-links .button { padding: 10px; }
   #criteria > div { font-size: 12px; padding-inline: 6px; }
 }
 @media (max-width: 360px) {
-  nav .navlink { padding-inline: 1px; font-size: 9px; }
+  .card { padding: 13px; }
+  .hero { padding: 16px; }
+  #ask-form .model-row { flex-wrap: wrap; }
+  .model-choice { flex-basis: 100%; }
+  #ask-form:has(select) #preview { width: 100%; }
+  .mode-info { flex-wrap: wrap; }
+  .tablewrap td { font-size: 12px; }
+  .ask-grid .sample { font-size: 12px; }
+  #ask-form .row:first-child { gap: 3px; }
+  #privacy-info svg { display: none; }
   .ask-grid button { font-size: 12px; }
 }

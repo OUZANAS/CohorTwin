@@ -2,7 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
     <title>CohorTwin · Research workspace</title>
     <link rel="icon" href="/brand.svg" />
     <link rel="stylesheet" href="/style.css" />
@@ -18,7 +19,7 @@
       <span class="eyebrow">Workspace</span>
       <nav aria-label="Workspace"></nav>
       <div class="bottom">
-        <a href="#api" class="navlink" id="api-link">API reference</a>
+        <a href="#api" class="navlink" id="api-link" aria-label="API reference"><span>API<span class="api-wide"> reference</span></span></a>
         <div class="local">
           <span class="signal"></span>
           <div>Local workspace<small>Synthetic data only</small></div>
@@ -29,7 +30,7 @@
       <header>
         <div id="crumb"></div>
         <div class="actions">
-          <span class="protect"></span><button id="export" class="outline">Export report</button>
+          <span class="protect"></span><button id="export" class="outline" aria-label="Export report" title="Export report"><span>Export report</span></button>
         </div>
       </header>
       <main id="page" tabindex="-1" aria-live="polite">Loading study…</main>
