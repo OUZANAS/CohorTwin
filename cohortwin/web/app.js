@@ -88,8 +88,13 @@ async function request(route, payload) {
           body: JSON.stringify(payload),
         },
   );
+  if (response.status === 401) {
+    page.replaceChildren();
+    location.replace("/");
+    throw new Error("Session expired");
+  }
   const body = await response.json();
-  if (!response.ok && !body.withheld) throw new Error("Request rejected");
+  if (!response.ok && !body.withheld && !body.unpublished) throw new Error("Request rejected");
   return body;
 }
 function modal(title, content) {
@@ -192,6 +197,40 @@ function overview() {
     );
   helix();
 }
+const unavailable = "<h2>Outside the published study</h2><p>No count was released for this combination. Choose a reviewed query in the cohort builder or run the full local pipeline.</p>";
+
+function profileMenu() {
+  const account = document.createElement("button");
+  account.id = "account";
+  account.setAttribute("aria-label", "My profile and sign out");
+  account.innerHTML = '<span class="avatar"></span><span>My profile<small></small></span>';
+  account.querySelector(".avatar").textContent = catalog.profile.name.slice(0,1).toUpperCase();
+  account.querySelector("small").textContent = catalog.profile.username;
+  $(".local").replaceWith(account);
+  account.onclick = () => {
+    modal("My profile", `<h3 id="display"></h3><p id="username"></p>
+      <p>Invite-only access to the synthetic study. Your session lasts up to eight hours.</p>
+      <p>Only privacy-checked results are available in this workspace. The original records stay off this site.</p>
+      <button id="logout">Sign out</button><p role="alert" id="logout-status"></p>`);
+    $("#display").textContent = catalog.profile.name;
+    $("#username").textContent = "Username · " + catalog.profile.username;
+    $("#logout").onclick = async () => {
+      $("#logout").disabled = true;
+      try {
+        await request("logout", {});
+        document.body.replaceChildren();
+        location.replace("/");
+      } catch {
+        $("#logout-status").textContent = "Sign out failed. Please try again.";
+        $("#logout").disabled = false;
+      }
+    };
+  };
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) location.reload();
+  });
+}
+
 function builder() {
   page.innerHTML =
     heading(
@@ -218,6 +257,25 @@ function builder() {
  <div class="row"><small>Minimum release size · 10</small><button type="submit" id="run">${icon("play")} Run query</button></div></form>
  <div class="stack"><section class="card" id="result" role="status"></section><section class="card"><div class="row"><h2>API request</h2>${link("Reference", "api")}</div><p>POST /api/count</p><pre id="payload"></pre></section></div></div>`;
   const form = $("#form");
+  if (catalog.hosted) {
+    const picker = document.createElement("section");
+    picker.className = "reviewed";
+    picker.innerHTML = '<label>Reviewed queries<select id="reviewed"></select></label><small>The hosted study serves prechecked combinations. Select one to fill the form, then run it.</small>';
+    form.prepend(picker);
+    const choices = $("#reviewed");
+    choices.add(new Option("Choose a query…", ""));
+    catalog.menu.forEach((item, i) => choices.add(new Option(item.title, String(i))));
+    choices.oninput = (event) => event.stopPropagation();
+    choices.onchange = () => {
+      if (!choices.value) return;
+      const value = choices.value;
+      pendingQuery = catalog.menu[Number(value)].query;
+      queryRun++;
+      builder();
+      $("#reviewed").value = value;
+      $("#reviewed").focus({preventScroll:true});
+    };
+  }
   const field = (id) => document.getElementById(id);
   function readForm() {
     const q = {},
@@ -256,6 +314,10 @@ function builder() {
     return q;
   }
   function show(result) {
+    if (result.unpublished) {
+      $("#result").innerHTML = unavailable;
+      return;
+    }
     $("#result").innerHTML = result.withheld
       ? tag(icon("shield") + " Withheld", "warn") +
         '<h2 style="margin:15px 0 6px">Count protected</h2><p>The release policy blocks small cohorts, small differences between nested groups and requests beyond the session limit. No count is returned.</p>'
@@ -263,6 +325,7 @@ function builder() {
         `<strong>${fmt(result.count)} patients</strong><p>Distinct people matching all selected criteria. No individual results leave the store.</p>`;
   }
   form.oninput = () => {
+    if ($("#reviewed")) $("#reviewed").value = "";
     queryRun++;
     readForm();
     $("#result").innerHTML = "<h2>Criteria changed</h2><p>Run the query to see the new count.</p>";
@@ -281,7 +344,7 @@ function builder() {
       }
     } catch {
       if (id === queryRun)
-        $("#result").textContent = "Unable to run. Check the criteria and local connection.";
+        $("#result").textContent = "Unable to run. Check the criteria and connection.";
     } finally {
       if (id === queryRun) $("#run").disabled = false;
     }
@@ -393,7 +456,7 @@ async function runProbes() {
       )
       .join("");
   } catch {
-    if (btn.isConnected) $("#status").textContent = "Unable to verify. Check the local server.";
+    if (btn.isConnected) $("#status").textContent = "Unable to verify. Check your connection.";
   } finally {
     btn.innerHTML = icon("refresh") + " Run tests again";
     btn.disabled = false;
@@ -410,13 +473,17 @@ function safety() {
  <div class="probes" id="testgrid"></div>
  <section class="card"><h2>Why protect a difference?</h2><p>Subtracting two nested groups can reveal a small cohort. The server checks each new group against visible dashboard groups and all counts released by this running process. It withholds differences of one to nine people. Restarting clears query history. More complex combinations still require further safeguards.</p></section></div>`;
   $("#probes").onclick = runProbes;
+  if (catalog.hosted) {
+    $("#page .stack > section:last-child p").textContent =
+      "Subtracting two nested groups can reveal a small cohort. We checked the entire published menu against the visible dashboard and prior releases before deployment. The same restrictions apply to every account, even across server restarts. Complex combinations can still create inference risks.";
+  }
   if (probes) runProbes();
 }
 function api() {
   page.innerHTML =
     heading(
       "API reference",
-      "Local, read-only aggregate queries. Requests must use JSON.",
+      catalog.hosted ? "Authenticated aggregate queries. Use JSON from this site." : "Local, read-only aggregate queries. Requests must use JSON.",
       link("Open builder", "builder"),
     ) +
     `<div class="grid"><div class="stack"><section class="card"><h2>POST /api/count</h2><p>Supply at least one of diagnosis, drug or lab. Criteria are combined with AND.</p><pre>${JSON.stringify(preset, null, 2)}</pre></section>
@@ -430,7 +497,19 @@ function api() {
  <li><b>min_lab_days</b> · Minimum distinct qualifying test dates, default 1. Both day fields accept integers from 1 to 36,500.</li></ul></section>
  <section class="card"><h2>Other routes</h2><p>GET /api/report · Aggregate study and row ledger</p><p>GET /api/catalog · Ingredient and unit dictionary, OpenAI availability</p><p>POST /api/probe · Send {} to run isolated tests</p>
  <p>POST /api/plan · Preview criteria. For OpenAI, set use_ai to true and optionally select a model from the catalog.</p><pre>{"question":"Study above 6%","use_ai":false}</pre>
- <p>POST /api/models · With OpenAI configured, send {} to check project model access. No research question is sent.</p></section></div></div>`;
+  <p>POST /api/models · With OpenAI configured, send {} to check project model access. No research question is sent.</p></section></div></div>`;
+  if (catalog.hosted) {
+    $("#page .stack:first-child section:last-child").innerHTML = `<h2>Response policy</h2><ul>
+    <li>200 · One checked total of at least ten.</li><li>401 · Sign in with your profile.</li>
+    <li>403 · A published query was withheld by the privacy guard.</li>
+    <li>422 · The criteria are outside the reviewed menu.</li><li>400 · Invalid request.</li></ul>`;
+    $("#page .stack:last-child section:last-child").innerHTML = `<h2>Other routes</h2>
+      <p>GET /api/catalog · Includes available queries in menu.</p>
+      <p>GET /api/report · Aggregate study and row ledger.</p>
+      <p>POST /api/probe · Send {} to run isolated tests.</p>
+      <p>POST /api/plan · Preview criteria using the rule-based interpreter.</p>
+      <pre>{"question":"Study above 6%","use_ai":false}</pre>`;
+  }
 }
 function render() {
   queryRun++;
@@ -455,9 +534,10 @@ function render() {
 Promise.all([request("report"), request("catalog")])
   .then((values) => {
     [report, catalog] = values;
+    if (catalog.hosted) profileMenu();
     window.addEventListener("hashchange", render);
     render();
   })
   .catch(() => {
-    page.textContent = "Study unavailable. Check your local server and reload.";
+    page.textContent = "Study unavailable. Check your connection and reload.";
   });

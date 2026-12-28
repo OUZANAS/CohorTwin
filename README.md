@@ -6,6 +6,14 @@ CohorTwin runs locally with Python and SQLite. It checks the people behind the a
 
 ![CohorTwin showing the study, cohort breakdown, lab distribution and balanced pipeline](docs/overview.png)
 
+## Hosted reviewer workspace
+
+The [Vercel site](https://cohortwin.vercel.app) has a public landing page. Select **Redeem invite** with the assigned username and one-time code from the organizer. Choose a display name and a unique passphrase of 15–128 characters. Subsequent visits use **Sign in**. Open **My profile** or the profile initial on a phone to sign out.
+
+The hosted service runs the same rule-based question planner and ten live safety checks. The cohort builder offers 293 prechecked combinations. The private local build computed those results using the same SQL compiler and one shared release history. The deployed artifact contains only approved totals, nulls for withheld requests, and the public aggregate report. Identical requests receive the same decision across accounts and restarts. A 403 refusal protects a reviewed count. A 422 response means an unreviewed combination. For unrestricted combinations, source audits and optional OpenAI interpretation, run the local version below.
+
+See [hosted operations](HOSTING.md) for authentication, privacy boundaries and rebuild instructions.
+
 ## Run in one command
 
 Use **Python 3.11 or newer** with its standard SQLite module. The study, dashboard, five example questions and automated tests work offline without credentials or extra packages. OpenAI adds support for more flexible phrasing. Download and unzip the four synthetic CSVs from the **Download the data** link in the official problem statement. Keep them outside this repository.

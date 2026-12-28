@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f6faf8">
+  <title>CohorTwin · Clinical research workspace</title>
+  <meta name="description" content="Explore clinical research with synthetic data, transparent cohort criteria and privacy checks. An invitation is required.">
+  <link rel="icon" href="/brand.svg">
+  <link rel="stylesheet" href="/landing.css">
+  <script defer src="/landing.js"></script>
+</head>
+<body>
+<header><div class="shell bar">
+  <a href="/" class="brand"><img src="/brand.svg" alt="" width="38" height="38">CohorTwin</a>
+  <nav><a href="#method">How it works</a><a href="#privacy">Privacy</a><a href="https://github.com/OUZANAS/CohorTwin">GitHub ↗</a></nav>
+  <button data-mode="login" class="light">Sign in <span>↗</span></button>
+</div></header>
+<main>
+  <section class="shell hero">
+    <div class="intro">
+      <div class="label"><span></span>Clinical research workspace</div>
+      <h1>A patient count<br>you can <em>verify.</em></h1>
+      <p>Ask a question about synthetic clinical data. Review the rules that define your cohort and see how privacy checks shape the answer.</p>
+      <div class="actions">
+        <button data-mode="redeem">Redeem invite <span>→</span></button>
+        <button data-mode="login" class="light">Sign in</button>
+      </div>
+      <small><svg viewBox="0 0 24 24"><path d="M6 10V7a6 6 0 0 1 12 0v3M4 10h16v12H4zM12 15v2"/></svg> Invitation required · Synthetic data only</small>
+    </div>
+    <div class="art" aria-hidden="true">
+      <canvas></canvas>
+      <div class="marker m1"><i></i>Original dates</div>
+      <div class="marker m2"><i></i>Shifted dates</div>
+      <div class="axis">01 &nbsp; / &nbsp; Cohort membership</div>
+      <div class="stamp"><svg viewBox="0 0 24 24"><path d="M2 12l5 5 9-10m-5 7 3 3 8-10"/></svg> Same people verified</div>
+    </div>
+  </section>
+  <section class="method" id="method"><div class="shell columns">
+    <article><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></svg><h2>Trace each source</h2><p>Follow four files from input to research. See which rows were kept, corrected or set aside and why.</p></article>
+    <article><svg viewBox="0 0 24 24"><path d="M2 5h5m4 0h11M2 12h11m4 0h5M2 19h6m4 0h10"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="19" r="2"/></svg><h2>Challenge a rule</h2><p>Change the HbA1c threshold or follow-up window. Compare the revised criteria with the original study.</p></article>
+    <article id="privacy"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6"/></svg><h2>Protect small groups</h2><p>Only prechecked aggregates are available here. Counts below ten and sensitive differences are withheld.</p></article>
+  </div></section>
+</main>
+<footer class="shell"><div>MITRE Coherent Data Set · CC BY 4.0</div><a href="https://github.com/OUZANAS/CohorTwin">View source ↗</a></footer>
+<dialog aria-labelledby="title">
+  <button class="close" type="button" aria-label="Close">×</button>
+  <img src="/brand.svg" alt="" width="36" height="36">
+  <h2 id="title">Sign in</h2>
+  <p id="note"></p>
+  <form method="post" autocomplete="on">
+    <label>Username<input name="username" required autocomplete="username" maxlength="40" autocapitalize="none" spellcheck="false" placeholder="From your invitation"></label>
+    <label id="code-field">One-time invite code<input type="password" name="code" autocomplete="off" required maxlength="80" autocapitalize="none" spellcheck="false"></label>
+    <label id="name-field">Display name<input name="name" autocomplete="nickname" maxlength="48" placeholder="A nickname is fine" required></label>
+    <label><span id="pass-title">Password</span><input name="password" type="password" required minlength="15" maxlength="128" autocomplete="current-password"></label>
+    <div class="reveal"><label><input type="checkbox" id="show">Show password</label></div>
+    <p id="error" role="alert"></p>
+    <button id="submit">Sign in</button>
+  </form>
+  <button class="switch" type="button"></button>
+</dialog>
+</body>
+</html>

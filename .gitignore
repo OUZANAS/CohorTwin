@@ -25,3 +25,12 @@ work/
 *.gz
 *.xlsx
 .DS_Store
+.vercel/
+public/brand.svg
+public/app.js
+public/ask.js
+public/ask.css
+public/style.css
+*invites*.md
+issued.json
+cohortwin/release.json

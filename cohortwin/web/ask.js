@@ -68,6 +68,10 @@ function displayRules(q) {
 
 function localAnswer(result, q) {
   const el = $("#answer");
+  if (result.unpublished) {
+    el.innerHTML = unavailable + link("Browse reviewed queries", "builder");
+    return;
+  }
   if (result.withheld) {
     el.innerHTML = tag(icon("shield") + " Withheld", "warn") +
       "<h2>Count protected</h2><p>This request falls under the release policy. No count or comparison was returned.</p>";
@@ -77,7 +81,7 @@ function localAnswer(result, q) {
   const subset = base && q.diagnosis === preset.diagnosis && q.drug === preset.drug &&
     q.min_age >= preset.min_age && q.after_drug && q.lab?.op === "gt" &&
     q.lab.value >= preset.lab.value && n <= base;
-  el.innerHTML = `<div class="answer-label">${icon("check")} Counted locally · distinct patients</div>
+  el.innerHTML = `<div class="answer-label">${icon("check")} ${catalog.hosted ? "Checked aggregate" : "Counted locally"} · distinct patients</div>
     <strong>${fmt(n)} patients</strong>`;
   if (subset && n < base) {
     const percent = (100 * n / base).toFixed(1);
@@ -92,10 +96,12 @@ function localAnswer(result, q) {
 
 function ask() {
   const ai = catalog.openai;
+  const runLabel = catalog.hosted ? "Show count" : "Run locally";
+  const rulesLabel = catalog.hosted ? "Study rules" : "Local rules";
   page.innerHTML = heading(
     "Ask CohorTwin",
-    "Review the criteria before counting patients locally.",
-    tag(icon("shield") + " Local counts only"),
+    catalog.hosted ? "Review a question and check the published study result." : "Review the criteria before counting patients locally.",
+    tag(icon("shield") + (catalog.hosted ? " Aggregates only" : " Local counts only")),
   ) + `<div class="grid ask-grid"><div class="stack">
     <form class="card" id="ask-form">
       <div class="row"><h2><label for="question">${icon("ask")} Research question</label></h2>
@@ -103,7 +109,7 @@ function ask() {
       <textarea id="question" required rows="3" maxlength="300" autocomplete="off" spellcheck="false" aria-describedby="scope"></textarea>
       <small id="scope">Start with “Study” to keep the original rules. Omit it for a new cohort.</small>
       <div class="row model-row">
-        ${ai ? '<label class="model-choice"><span>Model</span><select id="model" aria-label="Choose interpreter or OpenAI model"></select></label>' : tag("Local rules", "gray")}
+        ${ai ? '<label class="model-choice"><span>Model</span><select id="model" aria-label="Choose interpreter or OpenAI model"></select></label>' : tag(rulesLabel, "gray")}
         <button id="preview">Review plan ${icon("right")}</button>
       </div>
       <div class="mode-info"><small id="mode-note"></small>
@@ -118,12 +124,12 @@ function ask() {
       <div class="review-question" id="review-question"></div>
       <p id="review-hint"></p><div id="criteria"></div>
       <div class="row" id="run-actions"><button class="outline" id="edit-plan">${icon("builder")} Edit rules</button>
-      <button id="approve">${icon("play")} Run locally</button></div>
+      <button id="approve">${icon("play")} ${runLabel}</button></div>
       <div id="answer" role="status"></div>
       <button id="save-plan" class="textlink" hidden>${icon("export")} Save query and result</button>
       <button id="ask-again" class="outline" hidden>${icon("refresh")} Ask another question</button>
       <details id="receipt"><summary>Inspect request</summary><small id="sketch-label"></small>
-      <pre id="sketch"></pre><small>Local count request · POST /api/count</small><pre id="structured"></pre></details>
+      <pre id="sketch"></pre><small>Count request · POST /api/count</small><pre id="structured"></pre></details>
     </section></div>`;
   const input = $("#question"), preview = $("#preview"), approve = $("#approve"),
     actions = $("#run-actions"), title = $("#plan-title"), receipt = $("#receipt"),
@@ -175,7 +181,7 @@ function ask() {
     displayRules(preset);
     $("#mode-note").textContent = useAI()
       ? (modelHints[selector.value] ?? "Requires structured output support.") + " OpenAI receives masked wording. API charges may apply."
-      : "Offline. Your question and data stay on this computer.";
+      : catalog.hosted ? "Only use synthetic questions. This site checks your wording against study rules without sending it to OpenAI." : "Offline. Your question and data stay on this computer.";
     if (access) access.hidden = !useAI() || Boolean(projectModels);
     if (useAI() && projectModels) {
       $("#mode-note").textContent += ` ${projectModels.length} models listed.`;
@@ -232,7 +238,8 @@ function ask() {
       else input.focus();
     };
   });
-  $("#privacy-info").onclick = () => modal("What leaves this computer?",
+  $("#privacy-info").onclick = () => catalog.hosted ? modal("How the hosted study works",
+    "<p>Use synthetic research questions only. Your question goes to the CohorTwin service for rule-based interpretation. No OpenAI request is made here.</p><p>Only approved aggregate answers are available. The hosted service has no source records or patient database. Use the local version for other queries.</p>") : modal("What leaves this computer?",
     `<p>Use only synthetic research questions. Leave out names, identifiers and secrets.</p>
     <p>Local rules work offline. With OpenAI enabled, Review plan sends approved words and placeholders such as DX, MED, LAB and N1 with fixed instructions. For example, “HbA1c above 6%” becomes “LAB above N1 percent”.</p>
     <p>The model assigns roles to placeholders. CohorTwin restores values locally. Patient records, study counts and query results stay here. Inspect request shows the masked wording.</p>
@@ -265,7 +272,7 @@ function ask() {
       const fallback = plan.mode === "fallback" ? (providerIssues[plan.reason] ?? "OpenAI unavailable.") + " " : "";
       if (plan.issue) {
         const reason = {
-          vocabulary: "Use a short study question with supported terms. Unrecognized wording is blocked locally before any OpenAI call.",
+          vocabulary: "Use a short study question with supported terms. Unrecognized wording is blocked before any OpenAI call.",
           review: "The interpretation was ambiguous or failed a local check. Try simpler wording or choose the criteria yourself.",
           unsupported: "Try “Study above 6%” or “Study within 365 days”. Use the builder for other codes and combinations.",
         };
@@ -276,13 +283,13 @@ function ask() {
       $("#review-question").textContent = input.value.trim();
       title.textContent = "Review criteria";
       source.innerHTML = plan.mode === "openai" ? tag(icon("ask") + " OpenAI plan") :
-        plan.mode === "fallback" ? tag("Local fallback", "warn") : tag("Local rules", "gray");
+        plan.mode === "fallback" ? tag("Local fallback", "warn") : tag(rulesLabel, "gray");
       $("#criteria").hidden = actions.hidden = receipt.hidden = false;
       displayRules(q);
       const changes = document.querySelectorAll("#criteria .changed").length;
       hint.textContent = (plan.model ? modelName(plan.model) + " · " : "") + fallback +
         (changes ? `${changes} ${changes === 1 ? "rule differs" : "rules differ"} from the original study.` : "All rules match the original study.");
-      $("#sketch-label").textContent = plan.mode === "local" ? "Masked wording · kept local" :
+      $("#sketch-label").textContent = plan.mode === "local" ? (catalog.hosted ? "Masked wording · rule-based interpretation" : "Masked wording · kept local") :
         plan.mode === "fallback" ? "Masked wording · OpenAI unavailable" : "Masked wording sent to OpenAI";
       $("#sketch").textContent = plan.sketch;
       $("#structured").textContent = JSON.stringify(q, null, 2);
@@ -292,21 +299,21 @@ function ask() {
       };
       approve.onclick = async () => {
         approve.disabled = true;
-        answer.textContent = "Counting locally…";
+        answer.textContent = catalog.hosted ? "Checking published results…" : "Counting locally…";
         try {
           const result = await request("count", q);
           if (id !== queryRun) return;
           localAnswer(result, q);
           $("#ask-again").hidden = false;
           $("#review").dataset.state = "result";
-          title.textContent = result.withheld ? "Privacy review" : "Cohort result";
+          title.textContent = result.unpublished ? "Query unavailable" : result.withheld ? "Privacy review" : "Cohort result";
           approve.innerHTML = icon("check") + " Complete";
-          if (!result.withheld) {
+          if (!result.withheld && !result.unpublished) {
             const save = $("#save-plan");
             save.hidden = false;
             save.onclick = () => downloadJSON("cohortwin-query.json", {
               dataset: "Coherent Data Set · synthetic",
-              interpretation: plan.mode,
+              interpretation: catalog.hosted ? "published rules" : plan.mode,
               ...(plan.model ? { model: plan.model } : {}),
               endpoint: "POST /api/count",
               query: q,
@@ -315,7 +322,7 @@ function ask() {
           }
         } catch {
           if (id === queryRun) {
-            answer.textContent = "Unable to count. Check the local server and try again.";
+            answer.textContent = "Unable to count. Check your connection and try again.";
             approve.disabled = false;
           }
         }
@@ -329,12 +336,12 @@ function ask() {
         }
       };
     } catch {
-      if (id === queryRun) problem("Preview unavailable. Check your connection to the local server.");
+      if (id === queryRun) problem("Preview unavailable. Check your connection.");
     } finally {
       if (id === queryRun) {
         preview.disabled = false;
         preview.innerHTML = "Review plan " + icon("right");
-        approve.innerHTML = icon("play") + " Run locally";
+        approve.innerHTML = icon("play") + " " + runLabel;
         $("#review").focus({ preventScroll: true });
         $("#review").scrollIntoView({ block: mobile() ? "start" : "nearest" });
       }
