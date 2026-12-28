@@ -13,7 +13,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 from cohortwin.challenges import probe, write_batch
-from cohortwin.pipeline import build, ingest
+from cohortwin.pipeline import InputError, build, ingest, locate
 from cohortwin.privacy import ReleaseHistory
 from cohortwin.query import InvalidQuery, count
 from cohortwin.research import bands, public_stages, study
@@ -84,8 +84,11 @@ class Platform(unittest.TestCase):
         self.assertEqual(
             generic("124", "Metformin / canagliflozin"), "metformin+canagliflozin"
         )
-        with self.assertRaises(Reject):
-            generic("123", "notmetformin")
+        # Unknown ingredients keep the row under its code and store no free text.
+        self.assertEqual(generic("123", "notmetformin"), "rxnorm:123")
+        self.assertEqual(
+            generic("125", "Metformin 500 MG / Newdrug 5 MG"), "metformin+rxnorm:125"
+        )
 
     def test_count_modes_and_limits(self):
         db, _ = self.load(population(10))
@@ -226,7 +229,7 @@ class Platform(unittest.TestCase):
 
     def test_negative_controls(self):
         results = probe()
-        self.assertEqual(len(results), 10)
+        self.assertEqual(len(results), 12)
         self.assertTrue(all(r["passed"] for r in results))
 
     def test_distinct_days_and_inclusive_end(self):
@@ -284,18 +287,69 @@ class Platform(unittest.TestCase):
         narrower = dict(STUDY, lab=dict(STUDY["lab"], value=6))
         self.assertEqual(count(db, narrower, history=history), {"withheld": True})
 
-    def test_unmapped_drug_with_reversed_stop_does_not_count_as_repair(self):
+    def test_rejected_drug_with_reversed_stop_does_not_count_as_repair(self):
         rows = population(1)
-        rows["medications"].append([rows["patients"][0][0], "1", "2022-01-01", "unmapped"])
+        rows["medications"].append([rows["patients"][0][0], "1", "2999-01-02", "unmapped"])
         write_batch(self.root, rows)
         path = self.root / "medications.csv"
         path.write_text("\n".join(s + "," + v for s, v in zip(
-            path.read_text().splitlines(), ["STOP", "", "", "2021-12-31"]
+            path.read_text().splitlines(), ["STOP", "", "", "2999-01-01"]
         )) + "\n")
         with closing(sqlite3.connect(":memory:")) as db:
             info = ingest(self.root, db, secrets.token_bytes(32))["files"]["medications"]
-        self.assertEqual(info["removed"], {"unmapped_drug": 1})
+        self.assertEqual(info["removed"], {"future_date": 1})
         self.assertNotIn("reversed_stop_cleared", info["rules"])
+
+    def test_impossible_timelines_cannot_change_the_study(self):
+        rows = population(12)
+        person = rows["patients"][0][0]
+        # A start before birth would otherwise make this adult look underage.
+        rows["medications"].append([person, "860975", "1950-01-01", "Metformin"])
+        rows["observations"].append([person, "4548-4", "2999-01-01", "9", "%", "numeric"])
+        db, report = self.load(rows)
+        self.assertEqual(report["files"]["medications"]["removed"], {"before_birth": 1})
+        self.assertEqual(report["files"]["observations"]["removed"], {"future_date": 1})
+        self.assertEqual(count(db, STUDY), {"count": 12})
+
+    def test_hba1c_unit_conversion_and_limit(self):
+        rows = population(1)
+        person = rows["patients"][0][0]
+        for value, unit in (("48", "mmol/mol"), ("48", "%"), ("48", "mg/dL")):
+            rows["observations"].append(
+                [person, "4548-4", "2019-01-01", value, unit, "numeric"]
+            )
+        db, report = self.load(rows)
+        values = [v for (v,) in db.execute("SELECT value FROM observations ORDER BY value")]
+        self.assertEqual(values[0], 6.1)
+        self.assertAlmostEqual(values[1], 6.54, places=2)
+        self.assertEqual(
+            report["files"]["observations"]["removed"],
+            {"implausible_hba1c": 1, "incompatible_unit": 1},
+        )
+
+    def test_new_lab_uses_majority_unit_not_first(self):
+        rows = population(1)
+        person = rows["patients"][0][0]
+        for i, unit in enumerate(["mg/L", "umol/L", "umol/L", "a private note"]):
+            rows["observations"].append(
+                [person, "99999-1", f"2019-01-0{i + 1}", "5", unit, "numeric"]
+            )
+        db, report = self.load(rows)
+        self.assertEqual(
+            db.execute("SELECT DISTINCT unit FROM observations WHERE code='99999-1'").fetchall(),
+            [("umol/L",)],
+        )
+        self.assertEqual(
+            report["files"]["observations"]["removed"], {"incompatible_unit": 2}
+        )
+
+    def test_folder_errors_are_readable_and_parent_is_accepted(self):
+        with self.assertRaisesRegex(InputError, "patients.csv"):
+            locate(self.root)
+        inner = self.root / "coherent-clinical-data-csv"
+        inner.mkdir()
+        write_batch(inner, population(1))
+        self.assertEqual(locate(self.root), inner)
 
     def test_http(self):
         write_batch(self.root, population(10))
@@ -322,6 +376,15 @@ class Platform(unittest.TestCase):
                 return result.status, json.loads(result.read())
 
         self.assertEqual(send(json.dumps(STUDY)), (200, {"count": 10}))
+        request = json.dumps({"question": "above 5.7%", "use_ai": False})
+        status, draft = send(request, "/api/study-plan")
+        self.assertEqual(status, 200)
+        self.assertNotIn("count", draft)
+        status, info = send(json.dumps(draft["query"]), "/api/study-compare")
+        self.assertEqual(status, 200)
+        self.assertEqual(info["current"]["count"], 10)
+        self.assertEqual(info["subset"]["excluded"], 0)
+        self.assertEqual(send('{"patient":"test"}', "/api/study-compare")[0], 400)
 
         preview = json.dumps({"question": "Study", "use_ai": False})
         status, rules = send(preview, "/api/plan")
@@ -338,4 +401,4 @@ class Platform(unittest.TestCase):
         self.assertEqual(send('{"drug":"a","drug":"b"}')[0], 400)
         self.assertEqual(send("{}", Origin="https://example.org")[0], 403)
         self.assertEqual(send("{}", "/research.sqlite")[0], 404)
-        self.assertEqual(len(send("{}", "/api/probe")[1]), 10)
+        self.assertEqual(len(send("{}", "/api/probe")[1]), 12)

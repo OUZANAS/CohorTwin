@@ -12,6 +12,7 @@ from .privacy import ReleaseHistory
 from .query import InvalidQuery, count
 from .research import public_stages
 from .rules import HERE, INGREDIENTS, UNITS
+from .study import compare, follow_up
 
 STATIC = {
     "/": ("index.html", "text/html"),
@@ -120,15 +121,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, probe())
             if self.path == "/api/plan":
                 return self.reply(200, plan(body, self.server.planner))
+            if self.path == "/api/study-plan":
+                return self.reply(200, follow_up(body, self.server.planner))
             if self.path == "/api/models":
                 if body != {} or self.server.planner is None:
                     raise InvalidQuery()
                 return self.reply(200, self.server.planner.list_models())
-            if self.path != "/api/count":
+            if self.path not in {"/api/count", "/api/study-compare"}:
                 return self.send_error(404)
             with closing(connect(self.server.db_path)) as db:
-                result = count(db, body, history=self.server.history)
-            self.reply(403 if "withheld" in result else 200, result)
+                def read_count(query):
+                    result = count(db, query, history=self.server.history)
+                    return (403 if "withheld" in result else 200), result
+
+                if self.path == "/api/study-compare":
+                    bands = summary(db)["research"]["bands"]
+                    return self.reply(*compare(body, read_count, bands))
+                return self.reply(*read_count(body))
         except (InvalidQuery, ValueError, RecursionError, OverflowError):
             self.reply(400, {"error": "invalid_query"})
         except (OSError, sqlite3.Error, RuntimeError):

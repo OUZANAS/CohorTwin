@@ -186,7 +186,7 @@ def verify_context(sketch, roles):
             )
 
 
-def materialize(sketch, roles):
+def materialize(sketch, roles, *, study_context=None):
     """Rebind every numeric placeholder exactly once. All concepts resolve locally."""
     check(type(roles) is dict and set(roles) == {*ROLES, "status", "op", "later"})
     check(roles["status"] == "ready" and type(roles["later"]) is bool)
@@ -238,11 +238,36 @@ def materialize(sketch, roles):
         q["within_days"] = window
     if repeat is not None:
         q["min_lab_days"] = repeat
+    if study_context is not None:
+        # Only a validated study endpoint can supply this context. Explicit
+        # numbers override inherited values, even when equal to study defaults.
+        check(study and sketch.numbers)
+        for slot in sketch.numbers:
+            _, _, suffix = sketch.text.partition(slot)
+            if re.match(r" (?:days?|calendar days?)\b", suffix):
+                check(roles["window"] == slot)
+            if re.match(r" (?:test|reading|result)s?\b", suffix):
+                # A number of tests is ambiguous without distinct dates.
+                raise InvalidQuery()
+            if re.match(r" (?:years?|plus)\b", suffix):
+                check(roles["age"] == slot)
+        if threshold is not None:
+            # No inferred cutoffs or guessed equality on an ambiguous number.
+            before, _, _ = sketch.text.partition(roles["threshold"])
+            check(any((" " + before).endswith(" " + term + " ") for term in OPERATORS))
+            check(op in {"gt", "gte"})
+        if age is None:
+            q["min_age"] = study_context["min_age"]
+        if threshold is None:
+            q["lab"] = dict(study_context["lab"])
+        for field in ("within_days", "min_lab_days"):
+            if field in study_context:
+                q.setdefault(field, study_context[field])
     compile_query(q)
     return q
 
 
-def plan(body, provider=None):
+def plan(body, provider=None, *, study_context=None):
     """Never run a query here. The user approves a separate /api/count request."""
     check(
         type(body) is dict
@@ -257,6 +282,10 @@ def plan(body, provider=None):
     except InvalidQuery:
         return {"issue": "vocabulary"}
     local = local_roles(sketch.text)
+
+    def resolve(roles):
+        return materialize(sketch, roles, study_context=study_context)
+
     mode = "local"
     meta = {}
     if body["use_ai"]:
@@ -274,14 +303,14 @@ def plan(body, provider=None):
             if isinstance(choices, tuple) and choices:
                 meta["model"] = body.get("model", choices[0])
             try:
-                query = materialize(sketch, remote)
+                query = resolve(remote)
                 if local is not None:
-                    check(materialize(sketch, local) == query)
+                    check(resolve(local) == query)
             except InvalidQuery:
                 return {"issue": "review", "sketch": sketch.text}
             return {"mode": "openai", "query": query, "sketch": sketch.text, **meta}
     try:
-        query = materialize(sketch, local)
+        query = resolve(local)
     except InvalidQuery:
         return {"issue": "unsupported", "mode": mode, "sketch": sketch.text, **meta}
     return {"mode": mode, "query": query, "sketch": sketch.text, **meta}

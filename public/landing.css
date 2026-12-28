@@ -5,8 +5,8 @@ body{margin:0;background:#f6faf8;color:var(--ink);font:16px/1.55 "Segoe UI",syst
 a{color:inherit;text-decoration:none}
 a:hover,.switch:hover{color:var(--green);text-decoration:underline}
 button,input{font:inherit}
-button{background:var(--green);border:1px solid transparent;color:white;display:inline-flex;align-items:center;justify-content:center;gap:18px;cursor:pointer;font-weight:600;font-size:15px;min-height:50px;padding:11px 23px;border-radius:11px;transition:background .15s}
-button:hover{background:#005947}
+button,a.button{text-decoration:none;background:var(--green);border:1px solid transparent;color:white;display:inline-flex;align-items:center;justify-content:center;gap:18px;cursor:pointer;font-weight:600;font-size:15px;min-height:50px;padding:11px 23px;border-radius:11px;transition:background .15s}
+button:hover,a.button:hover{background:#005947}
 button:disabled{opacity:.66;cursor:wait}
 button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #46bbaa;outline-offset:3px}
 .light{background:#fff;color:var(--ink);border-color:#cbded8}
@@ -78,8 +78,8 @@ input[type=checkbox]{vertical-align:-2px;margin:0 7px 0 0;accent-color:var(--gre
  .shell{width:90%}.bar{height:68px}.bar nav{display:none}.brand{font-size:22px;gap:6px}.brand img{width:32px;height:32px}
  .bar button{padding-inline:13px;gap:6px}.hero{display:block;padding:36px 0 30px}.intro{padding:0}
  h1{font-size:clamp(42px,11.5vw,63px);margin:17px 0}.intro p{font-size:16px}
- .actions{margin:25px 0 14px;gap:10px}.actions button{padding-inline:14px;gap:10px}
- .actions button:first-child{flex:1}.label{letter-spacing:1.55px;font-size:10px}
+ .actions{margin:25px 0 14px;gap:10px}.actions button,.actions .button{padding-inline:14px;gap:10px}
+ .actions .button{flex:1}.label{letter-spacing:1.55px;font-size:10px}
  .art{aspect-ratio:1.18;margin-top:30px;border-radius:20px}.marker{font-size:11px}.stamp{font-size:11px;padding:6px 9px}
  .columns{display:block;padding:10px 0}article,article:first-child,article:last-child{padding:23px 0 23px 43px;position:relative}
  article+article{border:0;border-top:1px solid var(--line)}article svg{position:absolute;left:0;top:26px}

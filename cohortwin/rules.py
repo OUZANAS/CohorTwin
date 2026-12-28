@@ -25,6 +25,13 @@ ISO = re.compile(
 )
 
 
+UNMAPPED = "rxnorm:"
+# UCUM-style symbols only, so a free-text note cannot enter through the unit column.
+UNIT = re.compile(r"[A-Za-z0-9%/\[\]{}#_.*^-]{1,24}")
+HBA1C = "4548-4"
+HBA1C_LIMIT = 25  # Above any plausible reading. Catches mmol/mol labelled as %.
+
+
 class Reject(ValueError):
     """Only fixed rule labels may leave the validator."""
 
@@ -32,10 +39,11 @@ class Reject(ValueError):
 def generic(code, label):
     if code in DRUGS:
         return DRUGS[code]
-    matches = NAMES.findall(label.casefold())
-    if not matches:
-        raise Reject("unmapped_drug")
-    return "+".join(dict.fromkeys(ALIASES.get(m, m) for m in matches))
+    names = dict.fromkeys(ALIASES.get(m, m) for m in NAMES.findall(label.casefold()))
+    # Keep the row when an ingredient is unknown, but never copy its free text.
+    if len(names) < len(label.split(" / ")):
+        names[UNMAPPED + code] = None
+    return "+".join(names)
 
 
 def calendar(raw):
@@ -70,9 +78,8 @@ def observation(code, kind, raw, unit, vocabulary, rules, tokenize):
         raise Reject("invalid_type")
     target = vocabulary.get(code)
     if kind == "text":
-        if target not in (None, "category"):
+        if target != "category":
             raise Reject("invalid_type")
-        vocabulary[code] = "category"
         rules["category_tokenized"] += 1
         return None, tokenize(raw), "category"
     if target == "category":
@@ -86,15 +93,18 @@ def observation(code, kind, raw, unit, vocabulary, rules, tokenize):
     if unit.lower() in ("", "null"):
         raise Reject("missing_unit")
     if not target:
-        if unit not in UNITS.values() or unit == "category":
-            raise Reject("unknown_unit")
-        target = unit
-    if code == "4548-4" and not 0 <= value <= 100:
-        raise Reject("invalid_percentage")
-    if code == "4548-4" and unit.casefold() in ("percent", "pct"):
+        raise Reject("unknown_unit")
+    if code == HBA1C and unit.casefold() in ("percent", "pct"):
         unit = "%"
         rules["unit_alias"] += 1
-    if target == "U/L" and unit == "[iU]/L":
+    if code == HBA1C and unit.casefold() == "mmol/mol":
+        # Published IFCC to NGSP master equation.
+        value = 0.09148 * value + 2.152
+        unit = "%"
+        rules["unit_scaled"] += 1
+    if unit != target and (
+        unit.casefold() == target.casefold() or (target, unit) == ("U/L", "[iU]/L")
+    ):
         unit = target
         rules["unit_alias"] += 1
     if target == "g/L" and unit == "g/dL":
@@ -106,5 +116,6 @@ def observation(code, kind, raw, unit, vocabulary, rules, tokenize):
     if target != unit:
         # An unindexed flow cannot be converted to a body-area indexed flow here.
         raise Reject("incompatible_unit")
-    vocabulary[code] = target
+    if code == HBA1C and not 0 <= value <= HBA1C_LIMIT:
+        raise Reject("implausible_hba1c")
     return value, None, unit

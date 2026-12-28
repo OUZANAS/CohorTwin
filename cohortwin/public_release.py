@@ -7,9 +7,10 @@ from pathlib import Path
 
 from .privacy import ReleaseHistory
 from .query import compile_query, count
-from .research import ADULT, CUTOFF, DIAGNOSIS, DRUG, LAB, MINIMUM
+from .research import ADULT, DIAGNOSIS, DRUG, MINIMUM
 from .rules import INGREDIENTS
 from .server import connect, summary
+from .study import original
 
 
 def signature(query):
@@ -28,9 +29,8 @@ def candidates():
     """This fixed menu is independent of the input data and contains no answers."""
     diagnosis = {"diagnosis": DIAGNOSIS}
     adult = {"drug": DRUG, "min_age": ADULT}
-    base = {**diagnosis, **adult, "after_drug": True}
-    lab = {"code": LAB, "op": "gt", "value": CUTOFF}
-    study = {**base, "lab": lab}
+    study = original()
+    lab = study["lab"]
     yield "Original study", study
     yield (
         "Two test days within 1,825 days",

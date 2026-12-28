@@ -1,8 +1,12 @@
 """Offline hosted-workspace regressions. No real profiles or API calls."""
 
+import importlib.util
+import io
 import json
+import os
 import secrets
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from cohortwin.accounts import Accounts, COOKIE, LIFETIME, cookie, digest
@@ -126,3 +130,63 @@ class PublicReleaseTests(unittest.TestCase):
         for number in (0, 1, 9, False, 12.5):
             with self.assertRaises(ValueError):
                 index_release({"entries": [{"query": self.q, "count": number}]})
+
+
+class GuestTests(unittest.TestCase):
+    """Load the hosted entry point with a stand-in release."""
+
+    @classmethod
+    def setUpClass(cls):
+        release = {
+            "report": {"files": {}, "research": {"count": 12}},
+            "entries": [
+                {"title": "Study", "query": {"drug": "metformin"}, "count": 12},
+                {"title": "Small", "query": {"drug": "aspirin"}, "count": None},
+            ],
+        }
+        path = Path(__file__).parent.parent / "api" / "index.py"
+        spec = importlib.util.spec_from_file_location("hosted_index", path)
+        cls.site = importlib.util.module_from_spec(spec)
+        original = Path.read_text
+
+        def read(self, *args, **kwargs):
+            if self.name == "release.json":
+                return json.dumps(release)
+            return original(self, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read):
+            spec.loader.exec_module(cls.site)
+
+    def send(self, method, route, body=None, **extra):
+        data = json.dumps(body).encode()
+        env = {
+            "REQUEST_METHOD": method,
+            "HTTP_HOST": "example.org",
+            "HTTP_ORIGIN": "https://example.org",
+            "CONTENT_TYPE": "application/json",
+            "CONTENT_LENGTH": str(len(data)),
+            "wsgi.input": io.BytesIO(data),
+            **extra,
+        }
+        return self.site.dispatch(env, route)[:2]
+
+    def test_guest_reads_only_the_checked_release(self):
+        self.assertEqual(self.send("GET", "workspace")[0], 200)
+        self.assertIsNone(self.send("GET", "catalog")[1]["profile"])
+        self.assertEqual(self.send("POST", "count", {"drug": "metformin"}), (200, {"count": 12}))
+        self.assertEqual(self.send("POST", "count", {"drug": "aspirin"})[0], 403)
+        self.assertEqual(self.send("POST", "count", {"drug": "warfarin"})[0], 422)
+        self.assertEqual(self.send("POST", "count", {"patient": "x"})[0], 400)
+        self.assertEqual(
+            self.send("POST", "count", {"drug": "metformin"}, HTTP_ORIGIN="https://bad.org")[0],
+            403,
+        )
+
+    def test_guest_access_can_be_turned_off(self):
+        with (
+            patch.dict(os.environ, {"CT_GUEST": "off"}),
+            patch.object(self.site, "accounts") as accounts,
+        ):
+            accounts.return_value.session.return_value = None
+            self.assertEqual(self.send("GET", "report")[0], 401)
+            self.assertEqual(self.send("POST", "count", {"drug": "metformin"})[0], 401)

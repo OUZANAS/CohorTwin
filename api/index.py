@@ -6,21 +6,73 @@ from functools import lru_cache
 from http import HTTPStatus
 from urllib.parse import parse_qs
 
-from cohortwin.accounts import Accounts, PrivateStore, cookie
+from cohortwin.accounts import COOKIE, Accounts, PrivateStore, cookie, digest
 from cohortwin.assistant import plan
 from cohortwin.challenges import probe
+from cohortwin.openai_planner import DEFAULT_MODEL, OpenAIPlanner, PlannerUnavailable
 from cohortwin.public_release import index_release, lookup
 from cohortwin.rules import HERE, INGREDIENTS, UNITS
 from cohortwin.server import unique
+from cohortwin.study import compare, follow_up
 
 RELEASE = json.loads((HERE / "release.json").read_text(encoding="utf8"))
 INDEX = index_release(RELEASE)
 MENU = [{"title": row["title"], "query": row["query"]} for row in RELEASE["entries"]]
 
 
+# Visitors see only the prechecked aggregates, so reading them needs no account.
+GUEST = {
+    "GET": {"workspace", "report", "catalog"},
+    "POST": {"count", "plan", "probe", "study-plan", "study-compare"},
+}
+
+
+def guest(env, route):
+    return (
+        os.environ.get("CT_GUEST", "on") != "off"
+        and COOKIE not in env.get("HTTP_COOKIE", "")
+        and route in GUEST[env["REQUEST_METHOD"]]
+    )
+
+
 @lru_cache(maxsize=1)
 def accounts():
     return Accounts(os.environ["CT_INVITES"], PrivateStore())
+
+
+class ReviewerPlanner:
+    """Only masked study drafts can consume the operator's optional AI budget."""
+
+    LIMIT = 12
+
+    def __init__(self, auth, token):
+        user = token.split(".")[0]
+        self.storage = auth.storage
+        self.prefix = "ai-slots/" + digest(auth.invites[user]) + "/"
+        self.models = (os.environ.get("CT_STUDY_MODEL", DEFAULT_MODEL),)
+
+    def interpret(self, sketch):
+        # Find a free slot in a bounded, append-only set. The create is atomic
+        # across workers. Collisions and store failures fall back to local rules.
+        def path(i):
+            return f"{self.prefix}{i}.json"
+
+        low, high = 0, self.LIMIT
+        try:
+            while low < high:
+                mid = (low + high) // 2
+                if self.storage.exists(path(mid)):
+                    low = mid + 1
+                else:
+                    high = mid
+            if low < self.LIMIT:
+                self.storage.create(path(low), {"used": True})
+        except Exception:
+            raise PlannerUnavailable("busy") from None
+        if low == self.LIMIT:
+            raise PlannerUnavailable("budget")
+        planner = OpenAIPlanner(os.environ["CT_STUDY_OPENAI_KEY"], self.models[0])
+        return planner.interpret(sketch)
 
 
 def dispatch(env, route):
@@ -44,6 +96,8 @@ def dispatch(env, route):
             )
         except (ValueError, OverflowError, RecursionError):
             return 400, {"error": "invalid_json"}, []
+    if guest(env, route):
+        return serve(method, route, body if method == "POST" else None, None)
     auth = accounts()
     if method == "POST" and route in {"login", "redeem"}:
         token = auth.authenticate(body, route == "redeem")
@@ -58,6 +112,14 @@ def dispatch(env, route):
         if route == "workspace":
             return 302, {}, [("Location", "/")]
         return 401, {"error": "sign_in"}, []
+    # Only signed-in reviewers can spend the operator's optional AI budget.
+    provider = ReviewerPlanner(auth, token) if os.environ.get("CT_STUDY_OPENAI_KEY") else None
+    profile = auth.profile(token) if route == "catalog" else None
+    return serve(method, route, body if method == "POST" else None, profile, provider)
+
+
+def serve(method, route, body, profile, provider=None):
+    """Answer from the fixed release. No path here can reach patient records."""
     if method == "GET":
         if route == "workspace":
             return 200, (HERE / "web" / "index.html").read_bytes(), []
@@ -68,7 +130,7 @@ def dispatch(env, route):
                 200,
                 {
                     "hosted": True,
-                    "profile": auth.profile(token),
+                    "profile": profile,
                     "menu": MENU,
                     "drugs": sorted(INGREDIENTS),
                     "units": UNITS,
@@ -84,6 +146,12 @@ def dispatch(env, route):
                 return status, data, []
             if route == "plan":
                 return 200, plan(body), []
+            if route == "study-plan":
+                return 200, follow_up(body, provider), []
+            if route == "study-compare":
+                bands = RELEASE["report"]["research"]["bands"]
+                status, receipt = compare(body, lambda query: lookup(INDEX, query), bands)
+                return status, receipt, []
             if route == "probe" and body == {}:
                 return 200, probe(), []
         except (ValueError, OverflowError, RecursionError):

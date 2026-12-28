@@ -10,7 +10,7 @@ import sqlite3
 import tempfile
 from collections import Counter
 from contextlib import closing
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from .research import CalendarCheck, study
@@ -18,7 +18,9 @@ from .rules import (
     HERE,
     LOINC,
     NUMBER_CODE,
+    UNIT,
     UNITS,
+    UNMAPPED,
     Reject,
     age,
     calendar,
@@ -76,6 +78,43 @@ PROFILE = {
 }
 
 
+class InputError(ValueError):
+    """A problem with the supplied folder. Messages never include row contents."""
+
+
+def locate(folder):
+    """Accept the data folder itself, or the parent left behind by unzipping."""
+    folder = Path(folder)
+    for place in [folder, *sorted(p for p in folder.glob("*") if p.is_dir())]:
+        if all((place / (name + ".csv")).is_file() for name in FILES):
+            return place
+    missing = [n + ".csv" for n in FILES if not (folder / (n + ".csv")).is_file()]
+    raise InputError("Missing from the data folder: " + ", ".join(missing))
+
+
+def learn_units(path, fields):
+    """Choose the most frequent unit for each lab code the dictionary lacks.
+
+    Deciding before loading means one bad first row cannot set the unit.
+    """
+    code, kind, unit = (fields.index(k) for k in ("CODE", "TYPE", "UNITS"))
+    votes = {}
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        reader = csv.reader(f, strict=True)
+        next(reader)
+        for row in reader:
+            if len(row) != len(fields) or row[code].strip() in UNITS:
+                continue
+            if row[kind].strip().lower() == "text":
+                choice = "category"
+            else:
+                choice = row[unit].strip()
+                if not UNIT.fullmatch(choice) or choice.lower() == "null":
+                    continue
+            votes.setdefault(row[code].strip(), Counter())[choice] += 1
+    return {name: tally.most_common(1)[0][0] for name, tally in votes.items()}
+
+
 def local_key(folder):
     path = folder / "linkage.key"
     try:
@@ -98,6 +137,7 @@ class Loader:
     def __init__(self, db, key):
         self.db, self.key = db, key
         self.people = {}
+        self.today = date.today()
         self.vocabulary = UNITS.copy()
         self.check = CalendarCheck()
 
@@ -111,6 +151,8 @@ class Loader:
         if identifier in self.people:
             raise Reject("duplicate_patient")
         birth = calendar(row["BIRTHDATE"])
+        if birth > self.today:
+            raise Reject("future_date")
         death = calendar(row["DEATHDATE"]) if row.get("DEATHDATE") else None
         if death and death < birth:
             raise Reject("invalid_interval")
@@ -118,7 +160,7 @@ class Loader:
         seed = int.from_bytes(token(self.key, b"offset", identifier)[:4], "big")
         delta = timedelta(days=(1 + seed % 180) * (1 if seed & 256 else -1))
         values = person, shift(birth, delta), shift(death, delta)
-        self.people[identifier] = person, birth, delta
+        self.people[identifier] = person, birth, death, delta
         rules["identity_replaced"] += 1
         if death is None:
             rules["open_death"] += 1
@@ -130,13 +172,17 @@ class Loader:
             raise Reject("missing_patient")
         if identifier not in self.people:
             raise Reject("unknown_patient")
-        person, born, delta = self.people[identifier]
+        person, born, died, delta = self.people[identifier]
         code = row["CODE"]
         lab = source == "observations"
         if not (LOINC if lab else NUMBER_CODE).fullmatch(code):
             raise Reject("invalid_code")
         raw = row["DATE" if lab else "START"]
         day = calendar(raw)
+        if day > self.today:
+            raise Reject("future_date")
+        if day < born:
+            raise Reject("before_birth")
         when = shift(day, delta)
         if lab:
             value, category, unit = observation(
@@ -162,11 +208,13 @@ class Loader:
             else:
                 payload = generic(code, row["DESCRIPTION"])
                 result = person, code, payload, when, end, age(born, day)
-                rules["generic_mapped"] += 1
+                rules["unmapped_kept" if UNMAPPED in payload else "generic_mapped"] += 1
             if reversed_stop:
                 rules["reversed_stop_cleared"] += 1
             if not row.get("STOP"):
                 rules["open_stop"] += 1
+        if died and day > died:
+            rules["after_death_kept"] += 1
         if len(raw) > 10 or len(row.get("STOP", "")) > 10:
             rules["timestamp_to_day"] += 1
         if "ENCOUNTER" in row and not row["ENCOUNTER"]:
@@ -182,7 +230,12 @@ class Loader:
             reader = csv.reader(f, strict=True)
             fields = [s.strip().upper() for s in next(reader, [])]
             if len(set(fields)) != len(fields) or not set(FILES[source]) <= set(fields):
-                raise ValueError("invalid_header")
+                raise InputError(
+                    f"{source}.csv needs unique columns including "
+                    + ", ".join(FILES[source])
+                )
+            if source == "observations":
+                self.vocabulary |= learn_units(folder / "observations.csv", fields)
             measured = [
                 (i, key)
                 for i, key in enumerate(fields)
@@ -277,7 +330,7 @@ def ingest(folder, db, key, progress=None):
         ).fetchone()[0]
         if corrections != info["rules"].get("reversed_stop_cleared", 0):
             raise RuntimeError("correction_balance_failed")
-    births = {p: born for p, born, _ in loader.people.values()}
+    births = {p: born for p, born, *_ in loader.people.values()}
     report = {"files": files, "research": study(db, loader.check.members(births))}
     db.execute("INSERT INTO report VALUES (?)", (json.dumps(report),))
     db.commit()
@@ -285,9 +338,7 @@ def ingest(folder, db, key, progress=None):
 
 
 def build(folder, home, progress=None):
-    folder, home = Path(folder), Path(home)
-    if not all((folder / (name + ".csv")).is_file() for name in FILES):
-        raise FileNotFoundError("missing_input")
+    folder, home = locate(folder), Path(home)
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     key = local_key(home)
     handle, path = tempfile.mkstemp(dir=home, suffix=".building")

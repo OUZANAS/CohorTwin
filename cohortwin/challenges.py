@@ -23,7 +23,9 @@ FAULTS = [
     ("Duplicate result", "A second copy of a valid observation", "duplicate_row"),
     ("Non-finite value", "NaN passed as a numeric result", "invalid_number"),
     ("Missing lab value", "An empty measurement field", "missing_value"),
-    ("Invalid percentage", "An HbA1c result above 100%", "invalid_percentage"),
+    ("Implausible HbA1c", "62 labelled %, likely mmol/mol", "implausible_hba1c"),
+    ("Future date", "A lab result dated in the year 2999", "future_date"),
+    ("Before birth", "A lab result older than the patient", "before_birth"),
 ]
 
 
@@ -46,7 +48,9 @@ def probe():
         (3, "6.2"),
         (3, "NaN"),
         (3, ""),
-        (3, "101"),
+        (3, "62"),
+        (2, "2999-01-01"),
+        (2, "1950-01-01"),
     ):
         row = valid.copy()
         row[idx] = value

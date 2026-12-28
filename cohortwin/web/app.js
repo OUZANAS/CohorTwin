@@ -384,9 +384,14 @@ const labels = {
   timestamp_to_day: "Timestamps reduced to written days",
   category_tokenized: "Categorical text replaced by a token",
   blank_encounter: "Patient linked without encounter ID",
-  unit_scaled: "Converted g/dL to g/L",
+  unit_scaled: "Converted to the standard unit",
   unit_alias: "Unit notation standardized",
   incompatible_unit: "Incompatible measurement unit",
+  implausible_hba1c: "HbA1c above 25%",
+  future_date: "Dated in the future",
+  before_birth: "Dated before the patient was born",
+  after_death_kept: "Dated after death, kept and flagged",
+  unmapped_kept: "New drug kept under its RxNorm code",
   duplicate_row: "Repeated source row",
   reversed_stop_cleared: "Reversed stop cleared, start kept",
 };
@@ -534,7 +539,8 @@ function render() {
 Promise.all([request("report"), request("catalog")])
   .then((values) => {
     [report, catalog] = values;
-    if (catalog.hosted) profileMenu();
+    if (catalog.profile) profileMenu();
+    else if (catalog.hosted) $(".local small").previousSibling.textContent = "Guest workspace";
     window.addEventListener("hashchange", render);
     render();
   })

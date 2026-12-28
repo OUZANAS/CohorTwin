@@ -9,7 +9,8 @@ import sys
 import warnings
 from pathlib import Path
 
-from cohortwin.pipeline import build
+from cohortwin.challenges import probe
+from cohortwin.pipeline import InputError, build
 
 
 def optional_planner(prompt):
@@ -46,6 +47,25 @@ def progress(name, stats):
     )
 
 
+def print_rules(files):
+    print("\nRows affected by each rule (rules can overlap)")
+    for source, info in files.items():
+        for title, counts in (("set aside", info["removed"]), ("kept", info["rules"])):
+            for rule, number in sorted(counts.items()):
+                print(f"  {source:13} {title:10} {rule:24} {number:>10,}")
+
+
+def print_probes():
+    """Show the bad-input tests on temporary records, never on the research store."""
+    print("\nBad-input tests")
+    results = probe()
+    for test in results:
+        mark = "PASS" if test["passed"] else "FAIL"
+        print(f"  {mark}  {test['title']:22} {test['detail']:52} {test['outcome']}")
+    if not all(test["passed"] for test in results):
+        raise RuntimeError("probe_failed")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="CohorTwin • synthetic clinical research"
@@ -71,8 +91,10 @@ def main():
     args = parser.parse_args()
     if args.data:
         report = build(args.data, args.home, progress)
+        print_rules(report["files"])
+        print_probes()
         print(
-            "Research result:",
+            "\nResearch result:",
             report["research"]["count"] or "withheld (<10)",
             "| Calendar and shifted cohorts agree.",
             flush=True,
@@ -93,9 +115,11 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         pass
+    except InputError as problem:
+        sys.exit(f"Run stopped. {problem}")
     except FileNotFoundError:
         sys.exit(
-            "Missing files. Check the four CSV names, or build before using --serve."
+            "No finished build found. Run once with --data before using --serve."
         )
     except (ValueError, RuntimeError, csv.Error, sqlite3.Error, OSError, OverflowError):
         sys.exit(
